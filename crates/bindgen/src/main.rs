@@ -1,0 +1,90 @@
+//! Regenerates the committed Windows bindings: `cargo run -p chisel-bindgen`.
+
+const TAP: &[&str] = &[
+    // XAML diagnostics
+    "Windows.Win32.IVisualTreeService",
+    "Windows.Win32.IVisualTreeService2",
+    "Windows.Win32.IVisualTreeService3",
+    "Windows.Win32.IVisualTreeServiceCallback2",
+    "Windows.Win32.IXamlDiagnostics",
+    "IObjectWithSite",
+    "IClassFactory",
+    // XAML and composition
+    "Windows.UI.Xaml.DependencyObject",
+    "Windows.UI.Xaml.UIElement",
+    "Windows.UI.Xaml.IUIElement9",
+    "Windows.UI.Xaml.FrameworkElement",
+    "Windows.UI.Xaml.XamlRoot",
+    "Windows.UI.Xaml.Automation.AutomationProperties",
+    "Windows.UI.Xaml.Media.GeneralTransform",
+    "Windows.UI.Xaml.Media.XamlCompositionBrushBase",
+    "Windows.UI.Xaml.Media.IXamlCompositionBrushBaseFactory",
+    "Windows.UI.Xaml.Media.IXamlCompositionBrushBaseOverrides",
+    "Windows.UI.Xaml.Media.VisualTreeHelper",
+    "Windows.UI.Composition.Compositor",
+    "Windows.UI.Composition.CompositionEffectFactory",
+    "Windows.UI.Composition.CompositionEffectBrush",
+    "Windows.UI.Composition.CompositionEffectSourceParameter",
+    "Windows.UI.Composition.CompositionBackdropBrush",
+    "Windows.UI.Composition.CompositionSurfaceBrush",
+    "Windows.UI.Xaml.Media.LoadedImageSurface",
+    "Windows.UI.Composition.CompositionLinearGradientBrush",
+    "Windows.UI.Composition.CompositionColorGradientStopCollection",
+    "Windows.UI.Xaml.Hosting.ElementCompositionPreview",
+    "Windows.UI.Composition.Visual",
+    "Windows.UI.Composition.CompositionObject",
+    "Windows.UI.Composition.CompositionGradientBrush",
+    "Windows.UI.Composition.ICompositor2",
+    "Windows.UI.Composition.ICompositor4",
+    "Windows.Foundation.IClosable",
+    "Windows.UI.Xaml.Media.IXamlCompositionBrushBaseProtected",
+    "Windows.Foundation.IPropertyValue",
+    "Windows.Foundation.Uri",
+    "Windows.Graphics.Effects.IGraphicsEffect",
+    "Windows.Graphics.Effects.IGraphicsEffectSource",
+    "Windows.Foundation.PropertyValue",
+    "Windows.Storage.Streams.InMemoryRandomAccessStream",
+    "Windows.Storage.Streams.DataWriter",
+    // Threads and windows
+    "CoInitializeEx", "CoTaskMemFree", "SysFreeString",
+    "GetModuleHandleExW", "GetModuleFileNameW", "GetCurrentThreadId", "GetCurrentProcessId",
+    "RegisterClassExW", "CreateWindowExW", "DefWindowProcW", "DestroyWindow", "PostMessageW", "SendMessageTimeoutW",
+    "ShowWindow", "SetWindowPos", "SetLayeredWindowAttributes", "GetWindowRect", "GetClientRect", "ClientToScreen",
+    "FindWindowW", "FindWindowExW", "GetWindowThreadProcessId", "IsWindow", "IsWindowVisible",
+    "LoadCursorW", "SetForegroundWindow", "SetFocus", "SetTimer", "KillTimer", "GetDpiForWindow",
+    "CreateSolidBrush", "OutputDebugStringW", "GetStockObject",
+    // Constants
+    "S_OK", "E_POINTER", "E_NOTIMPL", "E_FAIL", "E_BOUNDS", "E_INVALIDARG", "CLASS_E_CLASSNOTAVAILABLE", "CLASS_E_NOAGGREGATION",
+];
+
+const CORE: &[&str] = &[
+    "CreateNamedPipeW", "ConnectNamedPipe", "CreateFileW", "ReadFile", "WriteFile", "CloseHandle",
+    "CreateEventW", "GetOverlappedResult", "GetLastError",
+    "ERROR_PIPE_CONNECTED", "ERROR_IO_PENDING", "ERROR_PIPE_BUSY",
+];
+
+const HOST: &[&str] = &[
+    "LoadLibraryExW", "GetProcAddress", "FindWindowW", "GetWindowThreadProcessId", "OpenProcess",
+    "WaitForSingleObject", "CloseHandle", "CoInitializeEx", "ShellExecuteW", "CreateMutexW", "GetLastError",
+    "ERROR_ALREADY_EXISTS",
+];
+
+fn main() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_owned();
+    let out = |c: &str| root.join(c).join("src/bindings.rs").to_string_lossy().into_owned();
+    windows_bindgen::builder()
+        .filters(TAP)
+        .implements([
+            "Windows.Win32.IObjectWithSite",
+            "Windows.Win32.IClassFactory",
+            "Windows.Win32.IVisualTreeServiceCallback2",
+            "Windows.UI.Xaml.Media.IXamlCompositionBrushBaseOverrides",
+            "Windows.Graphics.Effects.IGraphicsEffect",
+            "Windows.Graphics.Effects.IGraphicsEffectSource",
+        ])
+        .compose("Windows.UI.Xaml.Media.XamlCompositionBrushBase")
+        .output(&out("tap"))
+        .write();
+    windows_bindgen::builder().filters(CORE).output(&out("core")).write();
+    windows_bindgen::builder().filters(HOST).output(&out("host")).write();
+}

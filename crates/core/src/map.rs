@@ -1,0 +1,447 @@
+//! Turns CSS declarations into the XAML properties the tap sets.
+
+use crate::colors::NAMES;
+use crate::css::{self, Decl, short_type};
+
+pub type Rgba = [u8; 4];
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Fill {
+    None,
+    Color(Rgba),
+    /// CSS angle (0 = to top, 90 = to right) and stops from 0 to 1.
+    Gradient(f32, Vec<(f32, Rgba)>),
+    Image(String),
+}
+
+/// A background with optional effects on what is behind it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Paint {
+    pub fill: Fill,
+    pub blur: f32,
+    pub saturation: f32,
+    pub grain: f32,
+}
+
+impl Paint {
+    pub fn uses_effects(&self) -> bool {
+        self.blur > 0.0 || self.grain > 0.0 || self.saturation != 1.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    /// Parsed by XAML itself. `ty` names a class when the property's own type is abstract.
+    Text { ty: Option<&'static str>, text: String },
+    Paint(Paint),
+    Vector(f32, f32),
+    Number(f32),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prop {
+    pub name: String,
+    pub value: Value,
+    pub line: usize,
+}
+
+/// Names of the transforms that are set directly on the element instead of through a XAML property.
+pub const SCALE: &str = "@scale";
+pub const TRANSLATE: &str = "@translate";
+pub const ROTATE: &str = "@rotate";
+
+/// Every CSS property Chisel knows, for the inspector's autocompletion.
+pub const PROPERTIES: &[&str] = &[
+    "background", "backdrop-filter", "grain", "border", "border-color", "border-width", "border-radius", "color",
+    "font-family", "font-size", "font-weight", "font-style", "letter-spacing", "text-align", "width", "height",
+    "min-width", "min-height", "max-width", "max-height", "margin", "padding", "gap", "opacity", "visibility",
+    "display", "scale", "translate", "rotate", "icon", "content",
+];
+
+const BITMAP: &str = "Windows.UI.Xaml.Media.Imaging.BitmapImage";
+const SOLID: &str = "Windows.UI.Xaml.Media.SolidColorBrush";
+
+fn is_shape(ty: &str) -> bool {
+    matches!(short_type(ty), "Rectangle" | "Ellipse" | "Path" | "Polygon" | "Polyline" | "Line")
+}
+
+/// Maps the cascaded declarations of one element.
+pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
+    let shape = is_shape(ty);
+    let mut out: Vec<Prop> = vec![];
+    let mut errors = vec![];
+    let mut paint = Paint { fill: Fill::None, blur: 0.0, saturation: 1.0, grain: 0.0 };
+    let mut paint_line = None;
+    for d in decls {
+        let v = d.value.as_str();
+        let mut set = |name: &str, value| {
+            out.retain(|p| p.name != name);
+            out.push(Prop { name: name.into(), value, line: d.line });
+        };
+        let text = |s: String| Value::Text { ty: None, text: s };
+        let solid = |c: Rgba| Value::Text { ty: Some(SOLID), text: hex(c) };
+        let r: Result<(), String> = (|| {
+            match d.name.as_str() {
+                "background" | "background-color" | "fill" => {
+                    paint.fill = fill(v)?;
+                    paint_line = Some(d.line);
+                }
+                "backdrop-filter" => {
+                    (paint.blur, paint.saturation) = filters(v)?;
+                    paint_line.get_or_insert(d.line);
+                }
+                "grain" => {
+                    paint.grain = ratio(v)?.clamp(0.0, 1.0);
+                    paint_line.get_or_insert(d.line);
+                }
+                "border" => {
+                    let (mut width, mut color) = (None, None);
+                    for part in css::split_top(v, ' ').into_iter().filter(|p| !p.is_empty()) {
+                        match part {
+                            "solid" => {}
+                            "none" => width = Some(0.0),
+                            _ => match length(part) {
+                                Ok(n) => width = Some(n),
+                                Err(_) => color = Some(parse_color(part)?),
+                            },
+                        }
+                    }
+                    let (w, b) = if shape { ("StrokeThickness", "Stroke") } else { ("BorderThickness", "BorderBrush") };
+                    set(w, text(num(width.unwrap_or(1.0))));
+                    if let Some(c) = color {
+                        set(b, solid(c));
+                    }
+                }
+                "border-color" => set(if shape { "Stroke" } else { "BorderBrush" }, solid(parse_color(v)?)),
+                "border-width" if shape => set("StrokeThickness", text(num(length(v)?))),
+                "border-width" => set("BorderThickness", text(sides(v)?)),
+                "border-radius" if shape => {
+                    let r = num(length(v)?);
+                    set("RadiusX", text(r.clone()));
+                    set("RadiusY", text(r));
+                }
+                "border-radius" => set("CornerRadius", text(corners(v)?)),
+                "color" => set("Foreground", solid(parse_color(v)?)),
+                "font-family" => set("FontFamily", text(v.replace(['"', '\''], ""))),
+                "font-size" => set("FontSize", text(num(length(v)?))),
+                "font-weight" => set("FontWeight", text(weight(v)?.into())),
+                "font-style" => set("FontStyle", text(capital(v))),
+                "letter-spacing" => {
+                    // XAML counts in thousandths of an em.
+                    let em = match v.strip_suffix("em") {
+                        Some(n) => number(n)?,
+                        None => length(v)? / 14.0,
+                    };
+                    set("CharacterSpacing", text(format!("{}", (em * 1000.0).round())))
+                }
+                "text-align" => set("TextAlignment", text(capital(v))),
+                "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height" => {
+                    let name: String = d.name.split('-').map(capital).collect();
+                    let value = match v {
+                        "auto" => "NaN".into(),
+                        "none" => "Infinity".into(),
+                        _ => num(length(v)?),
+                    };
+                    set(&name, text(value))
+                }
+                "margin" | "padding" => set(&capital(&d.name), text(sides(v)?)),
+                "gap" => set("Spacing", text(num(length(v)?))),
+                "opacity" => set("Opacity", text(num(ratio(v)?.clamp(0.0, 1.0)))),
+                "visibility" => set("Visibility", text(if v == "hidden" { "Collapsed" } else { "Visible" }.into())),
+                "display" => set("Visibility", text(if v == "none" { "Collapsed" } else { "Visible" }.into())),
+                "scale" => {
+                    let (x, y) = pair(v, ratio)?;
+                    set(SCALE, Value::Vector(x, y.unwrap_or(x)))
+                }
+                "translate" => {
+                    let (x, y) = pair(v, length)?;
+                    set(TRANSLATE, Value::Vector(x, y.unwrap_or(0.0)))
+                }
+                "rotate" => set(ROTATE, Value::Number(angle(v)?)),
+                "icon" | "src" => set("Source", Value::Text { ty: Some(BITMAP), text: url(v)? }),
+                "content" => set("Text", text(v.trim_matches(['"', '\'']).into())),
+                n if n.starts_with(|c: char| c.is_ascii_uppercase()) => set(n, text(v.trim_matches(['"', '\'']).into())),
+                n => return Err(format!("Proprietà “{n}” sconosciuta")),
+            }
+            Ok(())
+        })();
+        if let Err(message) = r {
+            errors.push(css::Error { line: d.line, message });
+        }
+    }
+    if let Some(line) = paint_line {
+        let value = match paint.fill {
+            Fill::Color(c) if !paint.uses_effects() => Value::Text { ty: Some(SOLID), text: hex(c) },
+            Fill::None if !paint.uses_effects() => Value::Text { ty: Some(SOLID), text: hex([0; 4]) },
+            _ => Value::Paint(paint),
+        };
+        out.push(Prop { name: if shape { "Fill" } else { "Background" }.into(), value, line });
+    }
+    (out, errors)
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+fn num(n: f32) -> String {
+    format!("{n}")
+}
+
+fn number(s: &str) -> Result<f32, String> {
+    s.trim().parse().ok().filter(|n: &f32| n.is_finite()).ok_or_else(|| format!("“{s}” non è un numero"))
+}
+
+fn length(s: &str) -> Result<f32, String> {
+    number(s.trim().trim_end_matches("px")).map_err(|_| format!("“{s}” non è una misura, prova per esempio 12px"))
+}
+
+fn ratio(s: &str) -> Result<f32, String> {
+    match s.trim().strip_suffix('%') {
+        Some(n) => Ok(number(n)? / 100.0),
+        None => number(s),
+    }
+}
+
+fn angle(s: &str) -> Result<f32, String> {
+    number(s.trim().trim_end_matches("deg")).map_err(|_| format!("“{s}” non è un angolo, prova per esempio 45deg"))
+}
+
+fn pair(s: &str, f: fn(&str) -> Result<f32, String>) -> Result<(f32, Option<f32>), String> {
+    let mut parts = s.split_whitespace();
+    let x = f(parts.next().unwrap_or(""))?;
+    Ok((x, parts.next().map(f).transpose()?))
+}
+
+fn four(v: &str) -> Result<[f32; 4], String> {
+    let n = v.split_whitespace().map(length).collect::<Result<Vec<_>, _>>()?;
+    match n[..] {
+        [a] => Ok([a; 4]),
+        [a, b] => Ok([a, b, a, b]),
+        [a, b, c] => Ok([a, b, c, b]),
+        [a, b, c, d] => Ok([a, b, c, d]),
+        _ => Err(format!("“{v}”: servono da una a quattro misure")),
+    }
+}
+
+/// CSS goes top, right, bottom, left; XAML goes left, top, right, bottom.
+fn sides(v: &str) -> Result<String, String> {
+    let [t, r, b, l] = four(v)?;
+    Ok(format!("{l},{t},{r},{b}"))
+}
+
+/// Both go clockwise from the top left.
+fn corners(v: &str) -> Result<String, String> {
+    let c = four(v)?;
+    if c.iter().any(|n| *n < 0.0) {
+        return Err("“border-radius” non può essere negativo".into());
+    }
+    Ok(format!("{},{},{},{}", c[0], c[1], c[2], c[3]))
+}
+
+fn weight(v: &str) -> Result<&'static str, String> {
+    Ok(match v {
+        "100" => "Thin",
+        "200" => "ExtraLight",
+        "300" => "Light",
+        "400" | "normal" => "Normal",
+        "500" => "Medium",
+        "600" => "SemiBold",
+        "700" | "bold" => "Bold",
+        "800" => "ExtraBold",
+        "900" => "Black",
+        _ => return Err(format!("“{v}” non è un peso valido, usa da 100 a 900")),
+    })
+}
+
+fn call<'a>(v: &'a str, name: &str) -> Option<&'a str> {
+    v.trim().strip_prefix(name)?.strip_prefix('(')?.strip_suffix(')')
+}
+
+fn url(v: &str) -> Result<String, String> {
+    let raw = call(v, "url").ok_or_else(|| format!("“{v}”: usa la forma url(\"C:/icons/app.png\")"))?;
+    let raw = raw.trim().trim_matches(['"', '\'']).replace('\\', "/");
+    Ok(if raw.contains("://") || raw.starts_with("ms-") { raw } else { format!("file:///{raw}") })
+}
+
+fn fill(v: &str) -> Result<Fill, String> {
+    if v == "none" {
+        return Ok(Fill::None);
+    }
+    if v.starts_with("url(") {
+        return Ok(Fill::Image(url(v)?));
+    }
+    let Some(args) = call(v, "linear-gradient") else { return Ok(Fill::Color(parse_color(v)?)) };
+    let mut parts = css::split_top(args, ',');
+    let direction = match parts[0] {
+        "to top" => Some(0.0),
+        "to right" => Some(90.0),
+        "to bottom" => Some(180.0),
+        "to left" => Some(270.0),
+        p if p.ends_with("deg") => Some(angle(p)?),
+        _ => None,
+    };
+    if direction.is_some() {
+        parts.remove(0);
+    }
+    if parts.len() < 2 {
+        return Err("Una sfumatura ha bisogno di almeno due colori".into());
+    }
+    let last = (parts.len() - 1) as f32;
+    let stops = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| match p.rsplit_once(' ') {
+            Some((c, at)) if at.ends_with('%') => Ok((ratio(at)?, parse_color(c)?)),
+            _ => Ok((i as f32 / last, parse_color(p)?)),
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Fill::Gradient(direction.unwrap_or(180.0), stops))
+}
+
+fn filters(v: &str) -> Result<(f32, f32), String> {
+    let (mut blur, mut saturation) = (0.0, 1.0);
+    if v != "none" {
+        for f in css::split_top(v, ' ').into_iter().filter(|f| !f.is_empty()) {
+            if let Some(n) = call(f, "blur") {
+                blur = length(n)?.clamp(0.0, 250.0);
+            } else if let Some(n) = call(f, "saturate") {
+                saturation = ratio(n)?.clamp(0.0, 2.0);
+            } else {
+                return Err(format!("“{f}” qui non è supportato, usa blur() o saturate()"));
+            }
+        }
+    }
+    Ok((blur, saturation))
+}
+
+/// `#AARRGGBB`, the way XAML writes it.
+fn hex([r, g, b, a]: Rgba) -> String {
+    format!("#{a:02X}{r:02X}{g:02X}{b:02X}")
+}
+
+pub fn parse_color(v: &str) -> Result<Rgba, String> {
+    let bad = || format!("“{v}” non è un colore");
+    let t = v.trim().to_ascii_lowercase();
+    if let Some(h) = t.strip_prefix('#') {
+        let d = h.chars().map(|c| c.to_digit(16).map(|d| d as u8)).collect::<Option<Vec<_>>>().ok_or_else(bad)?;
+        return match d[..] {
+            [r, g, b] => Ok([r * 17, g * 17, b * 17, 255]),
+            [r, g, b, a] => Ok([r * 17, g * 17, b * 17, a * 17]),
+            [r, r2, g, g2, b, b2] => Ok([r * 16 + r2, g * 16 + g2, b * 16 + b2, 255]),
+            [r, r2, g, g2, b, b2, a, a2] => Ok([r * 16 + r2, g * 16 + g2, b * 16 + b2, a * 16 + a2]),
+            _ => Err(bad()),
+        };
+    }
+    let byte = |n: f32| n.round().clamp(0.0, 255.0) as u8;
+    let args = |s: &str| -> Vec<String> {
+        s.split([',', '/', ' ']).filter(|p| !p.is_empty()).map(String::from).collect()
+    };
+    if let Some(a) = call(&t, "rgba").or_else(|| call(&t, "rgb")).map(args) {
+        if a.len() != 3 && a.len() != 4 {
+            return Err(bad());
+        }
+        let part = |s: &String| if s.ends_with('%') { ratio(s).map(|n| n * 255.0) } else { number(s) };
+        let alpha = a.get(3).map_or(Ok(1.0), |s| ratio(s))?;
+        return Ok([byte(part(&a[0])?), byte(part(&a[1])?), byte(part(&a[2])?), byte(alpha * 255.0)]);
+    }
+    if let Some(a) = call(&t, "hsla").or_else(|| call(&t, "hsl")).map(args) {
+        if a.len() != 3 && a.len() != 4 {
+            return Err(bad());
+        }
+        let (h, s, l) = (angle(&a[0])?.rem_euclid(360.0) / 30.0, ratio(&a[1])?, ratio(&a[2])?);
+        let f = |n: f32| {
+            let k = (n + h) % 12.0;
+            byte(255.0 * (l - s * l.min(1.0 - l) * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)))
+        };
+        let alpha = a.get(3).map_or(Ok(1.0), |s| ratio(s))?;
+        return Ok([f(0.0), f(8.0), f(4.0), byte(alpha * 255.0)]);
+    }
+    if t == "transparent" {
+        return Ok([0; 4]);
+    }
+    let i = NAMES.binary_search_by_key(&t.as_str(), |(n, _)| n).map_err(|_| bad())?;
+    let [r, g, b] = NAMES[i].1;
+    Ok([r, g, b, 255])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(css: &str, ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
+        let s = css::parse(&format!("* {{ {css} }}"));
+        assert_eq!(s.errors, []);
+        map(&s.rules[0].decls.iter().collect::<Vec<_>>(), ty)
+    }
+    fn texts(css: &str, ty: &str) -> Vec<(String, String)> {
+        let (p, e) = one(css, ty);
+        assert_eq!(e, [], "{css}");
+        p.into_iter()
+            .map(|p| match p.value {
+                Value::Text { text, .. } => (p.name, text),
+                v => (p.name, format!("{v:?}")),
+            })
+            .collect()
+    }
+    fn t(a: &str, b: &str) -> (String, String) {
+        (a.into(), b.into())
+    }
+
+    #[test]
+    fn colors() {
+        assert_eq!(parse_color("#0f08").unwrap(), [0, 255, 0, 136]);
+        assert_eq!(parse_color("rgb(255 0 0 / 50%)").unwrap(), [255, 0, 0, 128]);
+        assert_eq!(parse_color("rgba(1, 2, 3, .5)").unwrap(), [1, 2, 3, 128]);
+        assert_eq!(parse_color("hsl(120, 100%, 50%)").unwrap(), [0, 255, 0, 255]);
+        assert_eq!(parse_color("Lime").unwrap(), [0, 255, 0, 255]);
+        assert!(NAMES.is_sorted_by_key(|(n, _)| n));
+        for bad in ["#12", "rgb(1,2)", "nope", "#ggg", "", "#è"] {
+            assert!(parse_color(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn boxes_follow_xaml_order() {
+        assert_eq!(texts("margin: 1px 2px 3px 4px", "Grid"), [t("Margin", "4,1,2,3")]);
+        assert_eq!(texts("padding: 1px 2px", "Grid"), [t("Padding", "2,1,2,1")]);
+        assert_eq!(texts("border-radius: 1px 2px 3px 4px", "Grid"), [t("CornerRadius", "1,2,3,4")]);
+    }
+
+    #[test]
+    fn shapes_use_their_own_properties() {
+        let shape = "Windows.UI.Xaml.Shapes.Rectangle";
+        assert_eq!(texts("background: red", shape), [t("Fill", "#FFFF0000")]);
+        assert_eq!(texts("border: 2px solid rgb(0, 0, 0)", shape), [t("StrokeThickness", "2"), t("Stroke", "#FF000000")]);
+        assert_eq!(texts("border: 2px solid rgb(0, 0, 0)", "Grid"), [t("BorderThickness", "2"), t("BorderBrush", "#FF000000")]);
+    }
+
+    #[test]
+    fn effects_make_a_paint() {
+        let (p, _) = one("backdrop-filter: blur(20px) saturate(140%); background: #0008; grain: .1", "Grid");
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].value, Value::Paint(Paint { fill: Fill::Color([0, 0, 0, 136]), blur: 20.0, saturation: 1.4, grain: 0.1 }));
+    }
+
+    #[test]
+    fn gradients() {
+        let (p, e) = one("background: linear-gradient(to right, rgb(1, 2, 3) 20%, #fff)", "Grid");
+        assert_eq!(e, []);
+        let Value::Paint(p) = &p[0].value else { panic!() };
+        assert_eq!(p.fill, Fill::Gradient(90.0, vec![(0.2, [1, 2, 3, 255]), (1.0, [255; 4])]));
+    }
+
+    #[test]
+    fn urls_and_raw_xaml() {
+        assert_eq!(texts(r#"icon: url("C:\a b.png")"#, "Image"), [t("Source", "file:///C:/a b.png")]);
+        assert_eq!(texts("HorizontalAlignment: Center", "Grid"), [t("HorizontalAlignment", "Center")]);
+    }
+
+    #[test]
+    fn mistakes_are_reported_and_the_rest_still_applies() {
+        let (p, e) = one("width: big; height: 3px; foo: 1; border-radius: -1px", "Grid");
+        assert_eq!(p.len(), 1);
+        assert_eq!(e.len(), 3);
+    }
+}

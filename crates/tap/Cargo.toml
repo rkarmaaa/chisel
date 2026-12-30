@@ -1,0 +1,20 @@
+[package]
+name = "chisel-tap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The part of Chisel that runs inside Explorer and styles the taskbar"
+
+[lib]
+name = "chisel_tap"
+crate-type = ["cdylib"]
+
+[dependencies]
+chisel-core.workspace = true
+serde_json.workspace = true
+windows-core.workspace = true
+windows-numerics = "0.101"
+windows-future = "0.101"
+windows-collections = "0.101"
+windows-time = "0.101"
+windows-reference = "0.101"

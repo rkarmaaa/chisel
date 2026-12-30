@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="dark light">
+<title>Chisel</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+  <img src="/icon.svg" alt="" width="20" height="20">
+  <h1>Chisel</h1>
+  <button id="pick" aria-pressed="false" title="Ctrl+Shift+C">
+    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M2 2h12v5h-1.500V3.500h-9v9H7V14H2z"/><path fill="currentColor" d="m8 8 7 2.600-3 1.400-1.400 3z"/></svg>
+    <span>Seleziona elemento</span>
+  </button>
+  <button id="undo" disabled>Annulla</button>
+  <button id="redo" disabled>Ripeti</button>
+  <label class="toggle"><input type="checkbox" id="enabled" checked> Stile attivo</label>
+  <p id="status" role="status"></p>
+</header>
+<main>
+  <section id="elements" aria-label="Elementi della barra">
+    <input id="filter" type="search" placeholder="Cerca per nome, tipo o app" aria-label="Cerca un elemento">
+    <div id="tree" role="tree" aria-label="Elementi" tabindex="0"></div>
+  </section>
+  <section id="look" aria-label="Aspetto dell'elemento">
+    <div id="empty">
+      <h2>Scegli cosa modificare</h2>
+      <p>Premi “Seleziona elemento” e clicca un punto della barra, oppure scegli una voce dall'elenco.</p>
+    </div>
+    <div id="chosen" hidden>
+      <h2 id="name"></h2>
+      <nav id="path" aria-label="Elementi che lo contengono"></nav>
+      <label class="selector">Applica a
+        <input id="selector" list="selectors" spellcheck="false" autocomplete="off">
+        <datalist id="selectors"></datalist>
+      </label>
+      <div id="scopes" role="group" aria-label="Quanti elementi modificare"></div>
+      <div id="controls"></div>
+      <details id="raw">
+        <summary>Tutte le proprietà XAML</summary>
+        <input id="rawfilter" type="search" placeholder="Filtra" aria-label="Filtra le proprietà">
+        <dl id="props"></dl>
+      </details>
+    </div>
+  </section>
+  <section id="code" aria-label="Foglio di stile">
+    <div class="bar"><h2>CSS</h2><p id="file"></p></div>
+    <textarea id="css" spellcheck="false" autocomplete="off" wrap="off" aria-label="CSS"></textarea>
+    <ul id="problems" aria-label="Problemi"></ul>
+  </section>
+</main>
+<datalist id="fonts"><option>Segoe UI Variable</option><option>Segoe UI</option><option>Bahnschrift</option><option>Cascadia Code</option><option>Consolas</option><option>Georgia</option><option>Sitka Text</option></datalist>
+</body>
+</html>

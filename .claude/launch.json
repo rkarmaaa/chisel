@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "chisel",
+      "runtimeExecutable": "target/fast/chisel.exe",
+      "runtimeArgs": ["dev", "--no-open"],
+      "port": 7411
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+[package]
+name = "chisel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Live, CSS-like styling for the Windows 11 taskbar"
+
+[dependencies]
+chisel-core.workspace = true
+serde_json.workspace = true
+windows-core.workspace = true
