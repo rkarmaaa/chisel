@@ -1,3 +1,5 @@
+<img src="ui/icon.svg" alt="" width="72">
+
 # Chisel
 
 Stili dal vivo per la barra delle applicazioni di Windows 11, scritti in una sintassi simile al CSS.
@@ -86,7 +88,7 @@ Le variabili si dichiarano in `:root { --nome: valore }` e si usano con `var(--n
 | `crates/core` | parser, mappatura da CSS a XAML e named pipe |
 | `crates/bindgen` | rigenera i binding di Windows: `cargo run -p chisel-bindgen` |
 | `ui` | l'editor, senza dipendenze |
-| `design` | loghi e icone di prova; apri `scelta.html` |
+| `design` | logo (`logo/f-taglio.svg`) e icone di prova; apri `scelta.html` |
 
 Per lavorare su Chisel usa `cargo build --profile fast`: compila in fretta e legge `ui/` dal disco.
 I test sono `cargo test` e, dentro `ui`, `node --test`.

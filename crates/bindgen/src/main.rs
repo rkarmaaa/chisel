@@ -67,7 +67,7 @@ const CORE: &[&str] = &[
 const HOST: &[&str] = &[
     "LoadLibraryExW", "GetProcAddress", "FindWindowW", "GetWindowThreadProcessId", "OpenProcess",
     "WaitForSingleObject", "CloseHandle", "CoInitializeEx", "ShellExecuteW", "CreateEventW", "SetEvent",
-    "AttachConsole", "MessageBoxW", "RegSetKeyValueW", "RegGetValueW", "RegDeleteKeyValueW",
+    "AttachConsole", "FreeConsole", "MessageBoxW", "RegSetKeyValueW", "RegGetValueW", "RegDeleteKeyValueW",
 ];
 
 fn main() {

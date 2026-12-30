@@ -108,6 +108,8 @@ fn run(args: &[String]) -> Result<(), String> {
     loop {
         match tap::connect() {
             Ok(pipe) => {
+                // Closing the terminal this was started from must not close Chisel.
+                unsafe { _ = bindings::FreeConsole() };
                 let css = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
                 if pipe.send(&serde_json::json!({ "t": "css", "text": css }).to_string()).is_ok() {
                     _ = pipe.read_lines(|_| {});

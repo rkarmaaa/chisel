@@ -74,6 +74,8 @@ pub fn run(options: Options) -> Result<(), String> {
     });
     let url = format!("http://localhost:{port}/");
     println!("Editor: {url}\nStile:  {}", hub.options.file.display());
+    // Closing the terminal this was started from must not close Chisel.
+    unsafe { _ = FreeConsole() };
 
     for work in [Hub::keep_connected, Hub::watch_file, Hub::leave_when_unused] {
         let hub = hub.clone();
