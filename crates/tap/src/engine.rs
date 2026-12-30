@@ -5,6 +5,7 @@ use crate::{E_FAIL, S_OK, Shared, guard, paint, server, ui};
 use crate::picker::Picker;
 use chisel_core::css::{self, Decl, Sheet, short_type};
 use chisel_core::map::{self, Prop, Value};
+use chisel_core::units::{self, Sizes};
 use serde_json::{Value as Json, json};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -28,7 +29,9 @@ fn text(s: &BSTR) -> String {
 
 fn is_button(ty: &str) -> bool {
     let name = short_type(ty);
-    !ty.starts_with("Windows.") && (name.ends_with("Button") || name.ends_with("IconView"))
+    // The apps in the Start menu are list items.
+    let item = matches!(name, "GridViewItem" | "ListViewItem");
+    item || !ty.starts_with("Windows.") && (name.ends_with("Button") || name.ends_with("IconView"))
 }
 
 /// Icon fonts keep their symbols in Unicode's private use area.
@@ -75,7 +78,7 @@ impl IVisualTreeServiceCallback_Impl for Watcher_Impl {
             let known = STATE.with(|s| s.try_borrow().map_or(true, |s| s.is_some()));
             if !known {
                 // Explorer has other XAML threads; only the taskbar's is of interest.
-                if ui::taskbar_thread() != unsafe { GetCurrentThreadId() } {
+                if ui::home_thread() != unsafe { GetCurrentThreadId() } {
                     return;
                 }
                 ui::create_window();
@@ -174,6 +177,10 @@ pub struct State {
     widths: HashMap<Handle, (FrameworkElement, i64)>,
     /// By the box they lie beneath.
     plates: HashMap<Handle, Plate>,
+    /// How big Windows makes each element, known while the sheet has lengths relative to it.
+    natural: HashMap<Handle, (f32, f32)>,
+    /// Elements to hear from when their size changes: windows, and what has no size yet.
+    sized: HashMap<Handle, EventRevoker>,
     dirty: HashSet<Handle>,
     settling: bool,
     /// Problems found while applying, by line.
@@ -241,6 +248,8 @@ impl State {
             watches: HashMap::new(),
             plates: HashMap::new(),
             widths: HashMap::new(),
+            natural: HashMap::new(),
+            sized: HashMap::new(),
             dirty: HashSet::new(),
             settling: false,
             problems: BTreeSet::new(),
@@ -295,6 +304,8 @@ impl State {
         }
         self.dirty.remove(&handle);
         self.watches.remove(&handle);
+        self.natural.remove(&handle);
+        self.sized.remove(&handle);
         self.plates.remove(&handle);
         self.release_width(handle);
         if let Some(n) = self.nodes.remove(&handle) {
@@ -378,6 +389,9 @@ impl State {
         if let Some(r) = self.bounds(h).filter(|_| shown) {
             j["r"] = json!([r.x, r.y, r.width, r.height]);
         }
+        if let Some((w, height)) = self.natural.get(&h) {
+            j["n"] = json!([w, height]);
+        }
         if !n.applied.is_empty() {
             j["styled"] = json!(n.applied.len());
         }
@@ -392,7 +406,7 @@ impl State {
     pub fn command(&mut self, m: &Json) {
         let handle = || m["h"].as_str().and_then(|h| h.parse::<Handle>().ok());
         match m["t"].as_str().unwrap_or("") {
-            "css" => self.load(m["text"].as_str().unwrap_or("")),
+            "css" => self.load(m["text"].as_str().unwrap_or(""), m["start"].as_bool().unwrap_or(false)),
             "tree" => {
                 let roots: Vec<_> = self.roots().into_iter().map(|h| self.describe(h, true)).collect();
                 server::emit(json!({ "t": "tree", "roots": roots }));
@@ -412,11 +426,18 @@ impl State {
         }
     }
 
-    fn load(&mut self, text: &str) {
+    fn load(&mut self, text: &str, start_menu: bool) {
         let start = std::time::Instant::now();
         self.sheet = css::parse(text);
+        self.sheet.keep(start_menu);
         self.brushes.clear();
         self.problems = self.sheet.errors.iter().map(|e| (e.line, e.message.clone())).collect();
+        if !units::sheet_needs_sizes(&self.sheet) {
+            self.natural.clear();
+            self.sized.clear();
+        } else if self.natural.is_empty() {
+            self.measure_all();
+        }
         if !self.sheet.uses_states() {
             self.watches.clear();
         }
@@ -439,12 +460,117 @@ impl State {
         server::emit(json!({ "t": "applied", "us": start.elapsed().as_micros() as u64, "rules": hits, "errors": problems }));
     }
 
+    // ---- Sizes ------------------------------------------------------------------------
+
+    /// Notes how big everything is without our styles. Counting from what a style made of an
+    /// element would shrink it a little more every time.
+    fn measure_all(&mut self) {
+        let sheet = std::mem::take(&mut self.sheet);
+        let all: Vec<_> = self.nodes.keys().copied().collect();
+        for h in &all {
+            self.style(*h);
+        }
+        // A root can be the window itself, which has no layout of its own.
+        let roots = self.roots().into_iter().flat_map(|r| std::iter::once(r).chain(self.nodes[&r].children.first().copied()));
+        for e in roots.filter_map(|h| self.element::<UIElement>(h)) {
+            _ = e.UpdateLayout();
+        }
+        self.sheet = sheet;
+        self.natural.clear();
+        self.sized.clear();
+        for h in all {
+            self.natural_size(h);
+        }
+    }
+
+    fn natural_size(&mut self, h: Handle) -> Option<(f32, f32)> {
+        if let Some(size) = self.natural.get(&h) {
+            return Some(*size);
+        }
+        let size = self.size_now(h)?;
+        Some(*self.natural.entry(h).or_insert(size))
+    }
+
+    fn size_now(&self, h: Handle) -> Option<(f32, f32)> {
+        let e: FrameworkElement = self.element(h)?;
+        let size = (e.ActualWidth().ok()? as f32, e.ActualHeight().ok()? as f32);
+        (size.0 > 0.0 && size.1 > 0.0).then_some(size)
+    }
+
+    fn tell_when_sized(&mut self, h: Handle) {
+        if !self.sized.contains_key(&h)
+            && let Some(e) = self.element::<FrameworkElement>(h)
+            && let Ok(event) = e.SizeChanged(move |_, _| _ = ui::post(move |s| s.size_changed(h)))
+        {
+            self.sized.insert(h, event);
+        }
+    }
+
+    fn size_changed(&mut self, h: Handle) {
+        let Some(now) = self.size_now(h) else { return };
+        match self.natural.get(&h).copied() {
+            // Another screen, or another scale: everything counts from new sizes.
+            Some(old) if self.window_of(h) == Some(h) => {
+                if (old.0 - now.0).abs().max((old.1 - now.1).abs()) > 0.5 {
+                    self.measure_all();
+                    let all: Vec<_> = self.nodes.keys().copied().collect();
+                    for h in all {
+                        self.style(h);
+                    }
+                }
+            }
+            _ => self.style(h),
+        }
+    }
+
+    /// The outermost element with a size.
+    fn window_of(&mut self, h: Handle) -> Option<Handle> {
+        let around: Vec<_> = std::iter::once(h).chain(self.ancestors(h)).collect();
+        around.into_iter().rev().find(|a| self.natural_size(*a).is_some())
+    }
+
+    /// Turns relative lengths into pixels, leaving out those that can't be known yet.
+    fn resolve_lengths(&mut self, h: Handle, decls: &mut Vec<Decl>) {
+        if decls.iter().any(|d| units::needs_sizes(&d.name, &d.value)) {
+            let window = self.window_of(h);
+            let parent = self.ancestors(h).next();
+            // Corners and shifts don't change a size, so these can follow the real one.
+            let own = self.size_now(h);
+            let around = parent.and_then(|p| self.natural_size(p));
+            let view = window.and_then(|w| self.natural_size(w));
+            if let Some(w) = window {
+                self.tell_when_sized(w);
+            }
+            let known = |d: &Decl| {
+                let of_itself = matches!(&*d.name, "translate" | "border-radius");
+                view.is_some() && if of_itself { own.is_some() } else { around.is_some() }
+            };
+            let follows = decls.iter().any(|d| {
+                units::needs_sizes(&d.name, &d.value) && (matches!(&*d.name, "translate" | "border-radius") || !known(d))
+            });
+            decls.retain(|d| !units::needs_sizes(&d.name, &d.value) || known(d));
+            if follows {
+                self.tell_when_sized(h);
+            }
+            let sizes = Sizes { own: own.unwrap_or_default(), parent: around.unwrap_or_default(), view: view.unwrap_or_default() };
+            for d in decls {
+                d.value = units::to_pixels(&d.name, &d.value, &sizes);
+            }
+        } else {
+            for d in decls {
+                d.value = units::to_pixels(&d.name, &d.value, &Sizes::default());
+            }
+        }
+    }
+
     /// Puts every element back and forgets the style sheet.
     pub fn reset(&mut self) {
         self.stop_picking();
         self.sheet = Sheet::default();
         self.brushes.clear();
         self.watches.clear();
+        self.natural.clear();
+        self.sized.clear();
         let all: Vec<_> = self.nodes.keys().copied().collect();
         for h in all {
             self.style(h);
@@ -637,8 +763,9 @@ impl State {
         if matches!(&*node.name, "BackgroundElement" | "BackgroundBorder") && self.plate(h).is_none() && self.wants_plate(h) {
             _ = self.add_plate(h);
         }
+        let mut decls = self.declarations(h);
+        self.resolve_lengths(h, &mut decls);
         let Some(node) = self.nodes.get(&h) else { return };
-        let decls = self.declarations(h);
         if decls.is_empty() && node.applied.is_empty() {
             return;
         }

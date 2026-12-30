@@ -2,8 +2,9 @@
 //! answers pages it served itself.
 
 use crate::bindings::*;
-use crate::{startup, tap, tray};
-use chisel_core::pipe::Pipe;
+use crate::link::Link;
+use crate::tap::Target;
+use crate::{startup, tray};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -42,7 +43,8 @@ pub struct Options {
 
 struct Hub {
     options: Options,
-    pipe: Mutex<Option<Arc<Pipe>>>,
+    bar: Link,
+    start: Link,
     pages: Mutex<Vec<Sender<String>>>,
     css: Mutex<String>,
     status: Mutex<Value>,
@@ -67,7 +69,8 @@ pub fn run(options: Options) -> Result<(), String> {
     }
     let hub = Arc::new(Hub {
         options,
-        pipe: Mutex::new(None),
+        bar: Link::new(Target::Taskbar),
+        start: Link::new(Target::Start),
         pages: Mutex::default(),
         css: Mutex::new(css),
         status: Mutex::new(json!({ "t": "status", "ok": false, "message": "Mi collego alla barra" })),
@@ -77,7 +80,7 @@ pub fn run(options: Options) -> Result<(), String> {
     // Closing the terminal this was started from must not close Chisel.
     unsafe { _ = FreeConsole() };
 
-    for work in [Hub::keep_connected, Hub::watch_file, Hub::leave_when_unused] {
+    for work in [Hub::keep_connected, Hub::keep_start_connected, Hub::watch_file, Hub::leave_when_unused] {
         let hub = hub.clone();
         std::thread::spawn(move || work(&hub));
     }
@@ -125,31 +128,55 @@ impl Hub {
     }
 
     fn send(&self, message: &Value) -> bool {
-        let pipe = self.pipe.lock().unwrap().clone();
-        pipe.is_some_and(|p| p.send(&message.to_string()).is_ok())
+        match message["t"].as_str() {
+            Some("css") => self.send_both(message["text"].as_str().unwrap_or("")),
+            _ if message["start"] == true => self.start.send(message.to_string()),
+            _ => self.bar.send(message.to_string()),
+        }
     }
 
     fn send_css(&self) {
         let css = if tray::is_paused() { String::new() } else { self.css.lock().unwrap().clone() };
-        self.send(&json!({ "t": "css", "text": css }));
+        self.send_both(&css);
+    }
+
+    fn send_both(&self, css: &str) -> bool {
+        self.start.send_css(css);
+        self.bar.send_css(css)
     }
 
     /// Explorer can restart at any time; the style comes back with it.
     fn keep_connected(&self) {
         loop {
-            match tap::connect() {
-                Ok(pipe) => {
-                    let pipe = Arc::new(pipe);
-                    *self.pipe.lock().unwrap() = Some(pipe.clone());
-                    self.set_status(true, "Collegato alla barra");
-                    self.send_css();
-                    _ = pipe.read_lines(|line| self.broadcast(line));
-                    *self.pipe.lock().unwrap() = None;
-                    self.set_status(false, "Explorer si è chiuso, aspetto che torni");
-                }
+            let ready = || {
+                self.set_status(true, "Collegato alla barra");
+                self.send_css();
+            };
+            match self.bar.hold(ready, |line| self.broadcast(line)) {
+                Ok(()) => self.set_status(false, "Explorer si è chiuso, aspetto che torni"),
                 Err(e) => self.set_status(false, &e.message),
             }
             std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// The Start menu is an extra: without it, everything else works the same.
+    fn keep_start_connected(&self) {
+        loop {
+            let ready = || {
+                self.send_css();
+                self.broadcast(r#"{"start":true,"t":"changed"}"#);
+            };
+            // Its messages look like the taskbar's, so they are marked.
+            let held = self.start.hold(ready, |line| {
+                if let Some(rest) = line.strip_prefix('{') {
+                    self.broadcast(&format!("{{\"start\":true,{rest}"));
+                }
+            });
+            if held.is_ok() {
+                self.broadcast(r#"{"start":true,"t":"tree","roots":[]}"#);
+            }
+            std::thread::sleep(Duration::from_secs(2));
         }
     }
 

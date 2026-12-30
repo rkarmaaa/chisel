@@ -75,7 +75,7 @@ const CORE: &[&str] = &[
 ];
 
 const HOST: &[&str] = &[
-    "LoadLibraryExW", "GetProcAddress", "FindWindowW", "GetWindowThreadProcessId", "OpenProcess",
+    "LoadLibraryExW", "GetProcAddress", "FindWindowExW", "GetWindowThreadProcessId", "OpenProcess", "QueryFullProcessImageNameW",
     "WaitForSingleObject", "CloseHandle", "CoInitializeEx", "ShellExecuteW", "CreateEventW", "SetEvent",
     "AttachConsole", "FreeConsole", "MessageBoxW", "RegSetKeyValueW", "RegGetValueW", "RegDeleteKeyValueW",
     "Shell_NotifyIconW", "NIM_ADD", "NIM_MODIFY", "NIM_DELETE", "NIF_MESSAGE", "NIF_ICON", "NIF_TIP", "NIF_INFO",

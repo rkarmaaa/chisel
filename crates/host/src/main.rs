@@ -3,14 +3,16 @@
 
 #[allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code, clippy::all)]
 mod bindings;
+mod link;
 mod server;
 mod startup;
 mod tap;
 mod tray;
 
 use std::path::PathBuf;
-use chisel_core::pipe::Pipe;
-use std::sync::{Arc, Mutex};
+use crate::link::Link;
+use crate::tap::Target;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_core::{HSTRING, PCWSTR, w};
 
@@ -108,17 +110,28 @@ fn run(args: &[String]) -> Result<(), String> {
     std::thread::sleep(Duration::from_millis(200));
     startup::stop_when_asked();
 
-    let current: Arc<Mutex<Option<Arc<Pipe>>>> = Arc::default();
+    let bar = Arc::new(Link::new(Target::Taskbar));
+    let start_menu = Arc::new(Link::new(Target::Start));
+    let css = {
+        let file = file.clone();
+        move || if tray::is_paused() { Some(String::new()) } else { std::fs::read_to_string(&file).ok() }
+    };
     let apply = {
-        let (file, current) = (file.clone(), current.clone());
+        let (bar, start_menu) = (bar.clone(), start_menu.clone());
         move || {
-            let pipe = current.lock().unwrap().clone();
-            let css = if tray::is_paused() { Ok(String::new()) } else { std::fs::read_to_string(&file) };
-            if let (Some(pipe), Ok(css)) = (pipe, css) {
-                _ = pipe.send(&serde_json::json!({ "t": "css", "text": css }).to_string());
+            if let Some(css) = css() {
+                bar.send_css(&css);
+                start_menu.send_css(&css);
             }
         }
     };
+    // A style that leaves the Start menu alone costs it nothing.
+    if std::fs::read_to_string(&file).is_ok_and(|css| css.contains("StartMenu")) {
+        let apply = apply.clone();
+        std::thread::spawn(move || {
+            hold(&start_menu, apply, "Il menu Start si è chiuso due volte di fila, quindi ho sospeso il tuo stile.");
+        });
+    }
     let custom = args.first().map(|_| file);
     let resume = apply.clone();
     tray::start(move |c| match c {
@@ -130,39 +143,46 @@ fn run(args: &[String]) -> Result<(), String> {
         }
     });
 
+    let e = hold(&bar, apply, "La barra si è riavviata due volte di fila, quindi ho sospeso il tuo stile.");
+    tray::remove();
+    Err(e)
+}
+
+/// Keeps a style applied across restarts. Only returns if another Chisel has the connection.
+fn hold(link: &Link, apply: impl Fn(), why_paused: &str) -> String {
     let start = Instant::now();
     let mut short = 0;
     loop {
-        match tap::connect() {
-            Ok(pipe) => {
-                // Closing the terminal this was started from must not close Chisel.
-                unsafe { _ = bindings::FreeConsole() };
-                let (pipe, since) = (Arc::new(pipe), Instant::now());
-                *current.lock().unwrap() = Some(pipe.clone());
-                apply();
-                _ = pipe.read_lines(|_| {});
-                *current.lock().unwrap() = None;
-                // If Explorer keeps closing just after getting the style, the style may be why.
+        let mut since = Instant::now();
+        let ready = || {
+            // Closing the terminal this was started from must not close Chisel.
+            unsafe { _ = bindings::FreeConsole() };
+            since = Instant::now();
+            apply();
+        };
+        match link.hold(ready, |_| {}) {
+            Ok(()) => {
+                // If it keeps closing just after getting the style, the style may be why.
                 short = if since.elapsed() < Duration::from_secs(60) { short + 1 } else { 0 };
                 if short == 2 {
-                    tray::pause_because("La barra si è riavviata due volte di fila, quindi ho sospeso il tuo stile.");
+                    tray::pause_because(why_paused);
                 }
             }
             // The copy that ran before may need a moment to leave.
-            Err(e) if e.busy && start.elapsed() > Duration::from_secs(5) => {
-                tray::remove();
-                return Err(e.message);
-            }
+            Err(e) if e.busy && start.elapsed() > Duration::from_secs(5) => return e.message,
             Err(_) => {}
         }
-        // Explorer restarted, or isn't up yet.
+        // It restarted, or isn't up yet.
         std::thread::sleep(Duration::from_millis(500));
     }
 }
 
 /// Sends each argument as one message and prints the replies. Useful while working on the tap.
 fn probe(messages: &[String]) -> Result<(), String> {
-    let pipe = Arc::new(tap::connect().map_err(|e| e.message)?);
+    let start = messages.first().is_some_and(|m| m == "start");
+    let messages = &messages[start as usize..];
+    let target = if start { tap::Target::Start } else { tap::Target::Taskbar };
+    let pipe = Arc::new(tap::connect(target).map_err(|e| e.message)?);
     let reader = pipe.clone();
     std::thread::spawn(move || _ = reader.read_lines(|l| println!("{l}")));
     for m in messages {

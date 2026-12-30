@@ -4,5 +4,6 @@
 mod bindings;
 mod colors;
 pub mod css;
+pub mod units;
 pub mod map;
 pub mod pipe;

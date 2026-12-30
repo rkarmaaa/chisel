@@ -255,7 +255,13 @@ fn ratio(s: &str) -> Result<f32, String> {
 }
 
 fn angle(s: &str) -> Result<f32, String> {
-    number(s.trim().trim_end_matches("deg")).map_err(|_| format!("“{s}” non è un angolo, prova per esempio 45deg"))
+    let s = s.trim();
+    let (n, degrees) = match (s.strip_suffix("turn"), s.strip_suffix("rad")) {
+        (Some(n), _) => (n, 360.0),
+        (_, Some(n)) => (n, 180.0 / std::f32::consts::PI),
+        _ => (s.trim_end_matches("deg"), 1.0),
+    };
+    number(n).map(|n| n * degrees).map_err(|_| format!("“{s}” non è un angolo, prova per esempio 45deg"))
 }
 
 fn pair(s: &str, f: fn(&str) -> Result<f32, String>) -> Result<(f32, Option<f32>), String> {

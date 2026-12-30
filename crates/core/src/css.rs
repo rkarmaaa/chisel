@@ -172,6 +172,25 @@ impl Selector {
 }
 
 impl Sheet {
+    /// Keeps the rules for the Start menu, which begin with `StartMenu`, or only the others.
+    /// The two share many element names, and a rule for one must not reach the other.
+    pub fn keep(&mut self, start: bool) {
+        let is_start = |c: &Compound| c.ty.as_deref() == Some("StartMenu");
+        for r in &mut self.rules {
+            r.selectors.retain(|s| s.0.first().is_some_and(|(_, c)| is_start(c)) == start);
+            for s in r.selectors.iter_mut().filter(|_| start) {
+                if s.0.len() > 1 {
+                    s.0.remove(0);
+                    s.0[0].0 = false;
+                } else {
+                    s.0[0].1.ty = None;
+                    s.0[0].1.name = Some("MainMenu".into());
+                }
+            }
+        }
+        self.rules.retain(|r| !r.selectors.is_empty());
+    }
+
     pub fn uses_states(&self) -> bool {
         self.rules.iter().flat_map(|r| &r.selectors).flat_map(|s| &s.0).any(|(_, c)| !c.states.is_empty())
     }
@@ -506,6 +525,19 @@ mod tests {
         for s in ["Grid", "TaskListButton > Image", "TaskListButton:nth-child(2) Image", "[title=Firefox]", "Image Image", "TaskListButton:pressed Image"] {
             assert!(!hits(s), "{s}");
         }
+    }
+
+    #[test]
+    fn start_menu_rules_are_apart() {
+        let all = parse("TextBlock, StartMenu > #Logo { opacity: 1 } StartMenu { color: red } #Icon { opacity: 0 }");
+        let (mut bar, mut start) = (all.clone(), all);
+        bar.keep(false);
+        start.keep(true);
+        assert_eq!(bar.rules.len(), 2);
+        assert_eq!(bar.rules[0].selectors, parse("TextBlock {}").rules[0].selectors);
+        assert_eq!(start.rules.len(), 2);
+        assert_eq!(start.rules[0].selectors, parse("#Logo {}").rules[0].selectors);
+        assert_eq!(start.rules[1].selectors, parse("#MainMenu {}").rules[0].selectors);
     }
 
     #[test]

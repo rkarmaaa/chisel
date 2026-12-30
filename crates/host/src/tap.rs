@@ -10,15 +10,55 @@ use windows_core::{GUID, HRESULT, HSTRING, PCWSTR, s, w};
 /// Must match `TAP_CLSID` in the tap.
 const TAP_CLSID: GUID = GUID::from_u128(0x8f3b1c52_6d0e_4b7a_9a41_c415e1c4150e);
 
-/// The process that owns the taskbar.
-pub fn explorer() -> Option<u32> {
-    unsafe {
-        let tray = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null());
-        let mut pid = 0;
-        if !tray.is_null() {
-            GetWindowThreadProcessId(tray, &mut pid);
+/// What Chisel can style. Each is drawn by a process of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Taskbar,
+    Start,
+}
+
+impl Target {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Taskbar => "la barra",
+            Self::Start => "il menu Start",
         }
-        (pid != 0).then_some(pid)
+    }
+
+    /// The process, if it is running.
+    fn process(self) -> Option<u32> {
+        let (class, program) = match self {
+            Self::Taskbar => (w!("Shell_TrayWnd"), "explorer.exe"),
+            Self::Start => (w!("Windows.UI.Core.CoreWindow"), "StartMenuExperienceHost.exe"),
+        };
+        let mut window = std::ptr::null_mut();
+        loop {
+            window = unsafe { FindWindowExW(std::ptr::null_mut(), window, class, PCWSTR::null()) };
+            if window.is_null() {
+                return None;
+            }
+            let mut pid = 0;
+            unsafe { GetWindowThreadProcessId(window, &mut pid) };
+            if pid != 0 && program_of(pid).is_some_and(|p| p.eq_ignore_ascii_case(program)) {
+                return Some(pid);
+            }
+        }
+    }
+}
+
+fn program_of(pid: u32) -> Option<String> {
+    const QUERY_LIMITED: u32 = 0x1000;
+    unsafe {
+        let process = OpenProcess(QUERY_LIMITED, false.into(), pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut path = [0u16; 512];
+        let mut len = path.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, windows_core::PWSTR(path.as_mut_ptr()), &mut len);
+        _ = CloseHandle(process);
+        let path = String::from_utf16_lossy(&path[..len as usize]);
+        ok.as_bool().then(|| path.rsplit('\\').next().unwrap_or("").to_string())
     }
 }
 
@@ -59,15 +99,15 @@ impl From<String> for ConnectError {
     }
 }
 
-/// Connects to the tap, loading it into Explorer first if it isn't there yet.
-pub fn connect() -> Result<Pipe, ConnectError> {
-    let pid = explorer().ok_or_else(|| "La barra delle applicazioni non è attiva".to_string())?;
+/// Connects to the tap, loading it into the target first if it isn't there yet.
+pub fn connect(target: Target) -> Result<Pipe, ConnectError> {
+    let pid = target.process().ok_or_else(|| format!("Non trovo {}", target.name()))?;
     let (dll, id) = stage()?;
     let name = format!("chisel-tap-{pid}-{id}");
     match Pipe::connect(&name) {
         Ok(p) => return Ok(p),
         Err(e) if e.raw_os_error() == Some(231) => {
-            return Err(ConnectError { message: "Un altro Chisel è già collegato alla barra".into(), busy: true });
+            return Err(ConnectError { message: format!("Un altro Chisel usa già {}", target.name()), busy: true });
         }
         Err(_) => {}
     }
@@ -88,7 +128,7 @@ pub fn connect() -> Result<Pipe, ConnectError> {
         match Pipe::connect(&name) {
             Ok(p) => return Ok(p),
             Err(e) if start.elapsed() > Duration::from_secs(10) => {
-                return Err(format!("Chisel è stato caricato in Explorer ma non risponde: {e}").into());
+                return Err(format!("Chisel è stato caricato ma non risponde: {e}").into());
             }
             Err(_) => std::thread::sleep(Duration::from_millis(30)),
         }
@@ -127,6 +167,6 @@ pub fn inject(pid: u32, dll: &str, name: &str) -> Result<(), String> {
                 break;
             }
         }
-        last.ok().map_err(|e| format!("Explorer ha rifiutato il collegamento: {e}"))
+        last.ok().map_err(|e| format!("Windows ha rifiutato il collegamento: {e}"))
     }
 }

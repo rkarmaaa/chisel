@@ -70,6 +70,25 @@ TaskListButton:active { background: #3b6cf0; }
 TaskListButton:closed #Icon { opacity: .5; }
 ```
 
+### Menu Start
+
+Le regole che iniziano con `StartMenu` valgono solo per il menu Start, tutte le altre solo per la barra.
+
+```css
+StartMenu { color: #ffd27a; }
+StartMenu #AcrylicBorder { background: #111111dd; border-radius: 24px; }
+StartMenu #PinnedList GridViewItem:hover #ContentBorder { background: #ffffff22; }
+```
+
+Chisel si collega al menu Start solo se lo stile lo usa. Il selettore a mouse funziona sulla barra; per il menu Start
+gli elementi si scelgono dall'elenco.
+
+### Unità
+
+Le lunghezze accettano `px`, `%`, `em`, `vw` e `vh` (anche `rem`, `svw`, `lvw`, `dvw` e simili), gli angoli `deg`,
+`turn` e `rad`. `%` è relativo all'elemento che contiene, tranne per `border-radius` e `translate`, relativi
+all'elemento stesso. `vw` e `vh` sono la finestra della barra: 100vh è l'altezza della barra, non dello schermo.
+
 ## Proprietà
 
 - **Sfondo:** `background` (colore, `linear-gradient()`, `url()`), `backdrop-filter` (`blur()`, `saturate()`), `grain` da 0 a 1

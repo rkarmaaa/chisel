@@ -18,7 +18,8 @@ let kind = null; // what is being styled
 let app = null; // set while styling a single app
 let state = null; // set while styling one state, such as `active`
 let props = [];
-let applied = { rules: [], errors: [] };
+let errors = []; // from the taskbar and the Start menu
+const answers = [{ errors: [], nodes: [] }, { errors: [], nodes: [] }];
 
 // ---- Talking to Chisel ---------------------------------------------------------------------
 
@@ -54,29 +55,38 @@ const on = {
   },
   status,
   file: (m) => replaceText(m.text, false),
-  changed: refresh,
+  changed: (m) => refresh(!!m.start),
   applied(m) {
-    applied = m;
+    answers[+!!m.start].errors = m.errors;
+    // Both read the whole sheet, so both report what they can't read.
+    const all = answers.flatMap((a) => a.errors).map((e) => [`${e.line} ${e.message}`, e]);
+    errors = [...new Map(all).values()].sort((a, b) => a.line - b.line);
     drawProblems();
     drawHead();
   },
   error: (m) => toast(m.message),
   tree(m) {
-    nodes = [];
+    const found = [];
     const walk = (n, path) => {
       const here = [...path, n];
-      nodes.push({ ...n, path: here });
+      found.push({ ...n, start: !!m.start, path: here });
       n.c?.forEach((c) => walk(c, here));
     };
-    m.roots.forEach((r) => walk(r, []));
+    if (!m.start) m.roots.forEach((r) => walk(r, []));
+    else if (m.roots.length) walk({ ty: 'StartMenu', r: [0, 0, 1, 1], c: m.roots }, []);
+    answers[+!!m.start].nodes = found;
+    nodes = answers.flatMap((a) => a.nodes);
     drawKinds();
-    if (!kind) choose(CATALOG[0][1][0]);
-    else drawHead();
+    if (!kind) return m.start ? undefined : choose(CATALOG[0][1][0]);
+    drawHead();
+    if (!props.length) askProps();
   },
   props(m) {
-    if (m.h !== example()?.h) return;
+    if (m.h !== example()?.h || !!m.start !== example().start) return;
+    const first = !props.length;
     props = m.props;
-    syncControls();
+    if (first) drawControls();
+    else syncControls();
     drawProps();
   },
   hover: (m) => markKind(m.h),
@@ -93,13 +103,13 @@ function status(m) {
   $('status').textContent = m.message;
   $('status').className = m.ok ? '' : 'off';
   $('pick').disabled = !m.ok;
-  if (m.ok) refresh();
+  if (m.ok) [false, true].forEach(refresh);
 }
 
-let refreshTimer;
-function refresh() {
-  clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => send({ t: 'tree' }), 300);
+const refreshTimers = [];
+function refresh(start) {
+  clearTimeout(refreshTimers[+start]);
+  refreshTimers[+start] = setTimeout(() => send({ t: 'tree', start }), 300);
 }
 
 let toastTimer;
@@ -158,8 +168,12 @@ $('compare').onpointerdown = (e) => {
   compare(true);
 };
 $('compare').onpointerup = $('compare').onpointercancel = () => compare(false);
-$('compare').onkeydown = (e) => (e.key === ' ' || e.key === 'Enter') && !e.repeat && compare(true);
-$('compare').onkeyup = $('compare').onblur = () => $('compare').ariaPressed === 'true' && compare(false);
+$('compare').onkeydown = (e) => {
+  if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) compare(true);
+};
+$('compare').onkeyup = $('compare').onblur = () => {
+  if ($('compare').ariaPressed === 'true') compare(false);
+};
 
 addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
@@ -189,6 +203,26 @@ $('css').oninput = () => {
   suggest();
 };
 $('css').onscroll = () => ($('paint').style.translate = `${-$('css').scrollLeft}px ${-$('css').scrollTop}px`);
+// The line between the page and the code can be dragged; a double click puts it back.
+const codeWidth = (px) => {
+  if (px) document.body.style.setProperty('--code', `${Math.round(px)}px`);
+  else document.body.style.removeProperty('--code');
+  localStorage.codeWidth = px ? Math.round(px) : '';
+};
+codeWidth(+localStorage.codeWidth || 0);
+$('grip').onpointerdown = (e) => {
+  e.preventDefault();
+  $('grip').setPointerCapture(e.pointerId);
+};
+$('grip').onpointermove = (e) => {
+  if ($('grip').hasPointerCapture(e.pointerId)) codeWidth(Math.max(240, Math.min(innerWidth - 600, innerWidth - e.clientX)));
+};
+$('grip').ondblclick = () => codeWidth(0);
+$('grip').onkeydown = (e) => {
+  const by = { ArrowLeft: 24, ArrowRight: -24 }[e.key];
+  if (by) codeWidth(Math.max(240, Math.min(innerWidth - 600, $('code').offsetWidth + by)));
+};
+
 $('code-toggle').onclick = () => {
   const hidden = document.body.classList.toggle('no-code');
   $('code-toggle').ariaPressed = String(!hidden);
@@ -204,7 +238,7 @@ function goToLine(line) {
 
 function drawProblems() {
   $('problems').replaceChildren(
-    ...applied.errors.map((e) => el('li', {}, el('button', { textContent: `Riga ${e.line}: ${e.message}`, onclick: () => goToLine(e.line) }))),
+    ...errors.map((e) => el('li', {}, el('button', { textContent: `Riga ${e.line}: ${e.message}`, onclick: () => goToLine(e.line) }))),
   );
 }
 
@@ -212,7 +246,7 @@ function drawProblems() {
 
 const find = (selector) => nodes.filter((n) => matches(selector, n.path));
 const visible = (list) => list.filter((n) => n.r?.[2] > 0);
-const highlight = (list) => send({ t: 'highlight', hs: visible(list).map((n) => n.h) });
+const highlight = (list) => send({ t: 'highlight', hs: visible(list).filter((n) => !n.start).map((n) => n.h) });
 
 function kindButton(k, count, label) {
   const b = el('button', { className: 'kind', onclick: () => choose(k) }, icon(k.icon), label ?? el('span', { textContent: k.name }), el('small', { textContent: count > 1 ? count : '' }));
@@ -240,7 +274,8 @@ function drawUnique() {
   const words = $('filter').value.trim().toLowerCase();
   const all = new Map();
   for (const n of visible(nodes)) {
-    const sel = n.id ? `#${n.id}` : short(n.ty);
+    if (n.path.length === 1 && n.start) continue;
+    const sel = (n.start ? 'StartMenu ' : '') + (n.id ? `#${n.id}` : short(n.ty));
     if (!`${n.ty} ${sel}`.toLowerCase().includes(words)) continue;
     const old = all.get(sel);
     old ? old.n++ : all.set(sel, { n: 1, ty: short(n.ty), id: n.id });
@@ -259,7 +294,7 @@ const custom = (sel, ty) => ({
   name: sel, icon: 'app', sel,
   // Parts of a button follow the state the button is in.
   states: find(sel)[0]?.path.some((n) => /(Button|IconView)$/.test(n.ty) && !n.ty.startsWith('Windows.')) ? ['active', 'hover', 'pressed'] : undefined,
-  show: ty === 'TextBlock' ? ['text', 'move', 'look'] : ty === 'Image' ? ['image', 'icon', 'move', 'look'] : ['fill', 'glass', 'border', 'text', 'space', 'size', 'move', 'look'],
+  show: ty === 'TextBlock' ? ['text', 'move', 'look'] : ty === 'Image' ? ['image', 'icon', 'move', 'look'] : ['fill', 'glass', 'border', 'text', 'move', 'look'],
 });
 
 const known = () => CATALOG.flatMap(([, list]) => list);
@@ -278,7 +313,7 @@ function kindOf(h) {
 
 function markKind(h) {
   const sel = h && kindOf(h)?.sel;
-  for (const b of $('kinds').querySelectorAll('.kind')) b.style.outline = b.dataset.sel === sel ? '2px solid var(--orange)' : '';
+  for (const b of $('kinds').querySelectorAll('.kind')) b.style.outline = b.dataset.sel === sel ? '2px solid var(--accent)' : '';
 }
 
 const plain = (s) => s.replace(/\[.*?\]|:\w+(?!\()/g, '');
@@ -318,8 +353,12 @@ function choose(k, only = null, when = null) {
   drawControls();
   drawStyled();
   drawProps();
+  askProps();
+}
+
+function askProps() {
   const e = example();
-  if (e) send({ t: 'props', h: e.h });
+  if (e?.h) send({ t: 'props', h: e.h, start: e.start });
 }
 
 function drawHead() {
@@ -366,38 +405,49 @@ $('reset').onclick = () => {
 const GROUPS = {
   fill: ['Sfondo', [{ kind: 'fill', label: '' }]],
   glass: ['Effetti', [
-    { name: 'backdrop-filter', label: 'Sfocatura', icon: 'blur', kind: 'filter', fn: 'blur', unit: 'px', max: 80, rest: 0 },
-    { name: 'backdrop-filter', label: 'Saturazione', icon: 'contrast', kind: 'filter', fn: 'saturate', unit: '%', max: 200, rest: 100 },
-    { name: 'grain', label: 'Grana', icon: 'grain', kind: 'range', max: 0.5, step: 0.01, rest: 0 },
+    { name: 'backdrop-filter', label: 'Sfocatura', icon: 'blur', kind: 'filter', fn: 'blur', units: ['px'], rest: 0 },
+    { name: 'backdrop-filter', label: 'Saturazione', icon: 'contrast', kind: 'filter', fn: 'saturate', units: ['%', ''], rest: 1 },
+    { name: 'grain', label: 'Grana', icon: 'grain', kind: 'range', units: ['%', ''], rest: 0 },
   ]],
   border: ['Bordo', [
-    { name: 'border-radius', label: 'Angoli', icon: 'corner', kind: 'range', max: 30, unit: 'px' },
-    { name: 'border-width', label: 'Spessore', icon: 'weight', kind: 'range', max: 6, step: 0.5, unit: 'px' },
+    { name: 'border-radius', label: 'Angoli', icon: 'corner', kind: 'range', units: ['px', '%', 'em'], of: 'own' },
+    { name: 'border-width', label: 'Spessore', icon: 'weight', kind: 'range', units: ['px', 'em'] },
     { name: 'border-color', label: 'Colore', icon: 'drop', kind: 'color' },
   ]],
   text: ['Testo', [
     { name: 'color', label: 'Colore', icon: 'drop', kind: 'color', from: ['Foreground'] },
     { name: 'font-family', label: 'Font', icon: 'font', kind: 'text', list: 'fonts', hint: 'Segoe UI Variable' },
-    { name: 'font-size', label: 'Dimensione', icon: 'text', kind: 'range', min: 6, max: 30, unit: 'px', rest: 12, from: ['FontSize'] },
-    { name: 'font-weight', label: 'Peso', icon: 'weight', kind: 'range', min: 100, max: 900, step: 100, rest: 400 },
+    { name: 'font-size', label: 'Dimensione', icon: 'text', kind: 'range', units: ['px', 'em', '%'], of: 'text', rest: 12, from: ['FontSize'] },
+    { name: 'font-weight', label: 'Peso', icon: 'weight', kind: 'range', step: 100, rest: 400 },
   ]],
   image: ['Immagine', [{ name: 'icon', label: 'File', icon: 'image', kind: 'path', hint: 'C:/icone/app.png' }]],
-  icon: ['Misure', [{ name: 'width', label: 'Lato', icon: 'size', kind: 'range', min: 8, max: 44, unit: 'px', rest: 24, from: ['Width'] }]],
-  size: ['Misure', [
-    { name: 'width', label: 'Larghezza', icon: 'wide', kind: 'range', max: 60, unit: 'px', from: ['Width'] },
-    { name: 'height', label: 'Altezza', icon: 'tall', kind: 'range', max: 48, unit: 'px', from: ['Height'] },
+  icon: ['Misure', [{ name: 'width', label: 'Lato', icon: 'size', kind: 'range', units: ['px', '%', 'em'], rest: 24, from: ['Width'] }]],
+  size: ['Dimensioni', [
+    { name: 'width', label: 'Larghezza', icon: 'wide', kind: 'range', units: ['px', '%', 'vw', 'em'], from: ['Width'], drawn: 2 },
+    { name: 'height', label: 'Altezza', icon: 'tall', kind: 'range', units: ['px', '%', 'vh', 'em'], from: ['Height'], drawn: 3, vertical: true },
   ]],
   space: ['Margini', [
-    { name: 'margin', label: 'Ai lati', icon: 'sides', kind: 'side', at: 1, max: 20 },
-    { name: 'margin', label: 'Sopra e sotto', icon: 'ends', kind: 'side', at: 0, max: 16 },
+    { name: 'margin', label: 'Sopra', icon: 'up', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 0, min: -100, from: ['Margin'] },
+    { name: 'margin', label: 'Destra', icon: 'right', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 1, min: -100, from: ['Margin'] },
+    { name: 'margin', label: 'Sotto', icon: 'down', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 2, min: -100, from: ['Margin'] },
+    { name: 'margin', label: 'Sinistra', icon: 'left', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 3, min: -100, from: ['Margin'] },
+  ]],
+  padding: ['Padding', [
+    { name: 'padding', label: 'Sopra', icon: 'up', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 0, from: ['Padding'] },
+    { name: 'padding', label: 'Destra', icon: 'right', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 1, from: ['Padding'] },
+    { name: 'padding', label: 'Sotto', icon: 'down', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 2, from: ['Padding'] },
+    { name: 'padding', label: 'Sinistra', icon: 'left', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 3, from: ['Padding'] },
+  ]],
+  place: ['Posizione', [
+    { name: 'translate', label: 'Orizzontale', icon: 'right', kind: 'part', units: ['px', '%', 'vw'], of: 'own', count: 2, at: 0, min: -200 },
+    { name: 'translate', label: 'Verticale', icon: 'down', kind: 'part', units: ['px', '%', 'vh'], of: 'own', vertical: true, count: 2, at: 1, min: -200 },
   ]],
   move: ['Trasforma', [
-    { name: 'scale', label: 'Scala', icon: 'size', kind: 'range', min: 0.3, max: 1.8, step: 0.01, rest: 1 },
-    { name: 'rotate', label: 'Rotazione', icon: 'rotate', kind: 'range', min: -180, max: 180, unit: 'deg', rest: 0 },
-    { name: 'translate', label: 'Sposta in giù', icon: 'down', kind: 'side', at: 1, min: -14, max: 14 },
+    { name: 'scale', label: 'Scala', icon: 'size', kind: 'range', units: ['%', ''], rest: 1 },
+    { name: 'rotate', label: 'Rotazione', icon: 'rotate', kind: 'range', units: ['deg', 'turn', 'rad'], min: -360, rest: 0 },
   ]],
   look: ['Visibilità', [
-    { name: 'opacity', label: 'Opacità', icon: 'eye', kind: 'range', max: 1, step: 0.01, rest: 1 },
+    { name: 'opacity', label: 'Opacità', icon: 'eye', kind: 'range', units: ['%', ''], max: 1, rest: 1 },
     { name: 'display', label: 'Nascondi', icon: 'hidden', kind: 'check', value: 'none' },
   ]],
 };
@@ -406,10 +456,19 @@ const change = (name, value) => replaceText(set(text, selector(), name, value));
 const current = (names = []) => props.find((p) => names.includes(p.name))?.value;
 let live = [];
 
+// Offered wherever the element has what they change.
+const NEEDS = { glass: ['Background', 'Fill'], size: ['Width'], space: ['Margin'], padding: ['Padding'], place: ['Margin'] };
+const offered = (g) => {
+  if (kind.hide?.includes(g)) return false;
+  if (kind.show.includes(g)) return true;
+  if (g === 'size' && kind.show.includes('icon')) return false;
+  return !!NEEDS[g]?.some((n) => props.some((p) => p.name === n));
+};
+
 function drawControls() {
   live = [];
   $('controls').replaceChildren(
-    ...kind.show.map((g) => {
+    ...Object.keys(GROUPS).filter(offered).map((g) => {
       const [title, fields] = GROUPS[g];
       const inside = el('div', { className: 'fields' }, ...fields.flatMap((f) => (f.kind === 'fill' ? fillEditor() : [field(f)])));
       return el('section', { className: 'line' }, el('h3', { textContent: title }), inside);
@@ -450,67 +509,161 @@ function syncControls() {
   drawHead();
 }
 
-/** A number to type, or to change with the arrow keys: Shift for bigger steps, Alt for smaller. */
-function number(box, { id = '', label = '', min, max, step = 1, unit = '', name }, write) {
-  const n = el('input', { id, inputMode: 'decimal', ariaLabel: label, autocomplete: 'off', spellcheck: false });
-  box.append(el('span', { className: 'num' }, n, el('span', { className: 'unit', textContent: unit === 'deg' ? '°' : unit })));
-  const digits = (v) => +v.toFixed(3);
-  const put = (v) => write(digits(min === undefined ? Math.max(0, v) : v));
+// ---- Numbers and units ---------------------------------------------------------------------
+
+const UNIT_NAMES = {
+  px: 'pixel', '%': 'percentuale', em: 'altezza del testo', vw: 'larghezza della finestra', vh: 'altezza della finestra',
+  deg: 'gradi', turn: 'giri', rad: 'radianti', '': 'numero',
+};
+const measure = (value) => {
+  const m = String(value ?? '').trim().replace(',', '.').match(/^([-+]?(?:\d+\.?\d*|\.\d+))\s*([a-z%]*)$/i);
+  return m && { n: +m[1], unit: m[2].toLowerCase() };
+};
+const sizeOf = (n) => n?.n ?? n?.r?.slice(2);
+
+/** How much one of a unit is worth, in pixels, degrees or plain numbers. */
+function worth(unit, f) {
+  const path = example()?.path ?? [];
+  const side = f.vertical ? 1 : 0;
+  const view = sizeOf(path.find((n) => n.ty !== 'StartMenu' && n.r?.[2] > 0));
+  if (/^[sld]?v[wh]$/.test(unit)) return (view?.[unit.endsWith('h') ? 1 : 0] || 100) / 100;
+  if (unit === 'em' || unit === 'rem') return 14;
+  if (unit === 'turn') return 360;
+  if (unit === 'rad') return 180 / Math.PI;
+  if (unit !== '%') return 1;
+  if (!f.units?.includes('px')) return 0.01;
+  if (f.of === 'text') return 0.14;
+  const own = sizeOf(path.at(-1));
+  if (f.of === 'own') return ((f.name === 'border-radius' ? own && Math.min(...own) : own?.[side]) || 100) / 100;
+  return (sizeOf(path.at(-2))?.[side] || 100) / 100;
+}
+const inUnit = (n, unit, f) => +(n / worth(unit, f)).toFixed(unit === 'px' || unit === '%' ? 1 : 3);
+
+/** What fills its window, like the bar itself, is best sized as a part of it. */
+function usualUnit(f) {
+  if (f.drawn !== 2) return f.units?.[0] ?? '';
+  const path = example()?.path ?? [];
+  const view = sizeOf(path.find((n) => n.ty !== 'StartMenu' && n.r?.[2] > 0));
+  return view && sizeOf(path.at(-1))?.[0] > view[0] * 0.9 ? '%' : 'px';
+}
+
+/** A number to type, with its unit. Arrow keys change it: Shift for bigger steps, Alt for smaller. */
+function number(box, f, write) {
+  const n = el('input', { id: f.id ?? '', inputMode: 'decimal', ariaLabel: f.label ?? '', autocomplete: 'off', spellcheck: false });
+  const units = f.units ?? [];
+  let unit = units[0] ?? '';
+  const mark = units.length > 1
+    ? el('button', { className: 'unit', title: 'Cambia unità', onclick: () => openUnits(mark, f, units, unit, toUnit) }, el('span'), icon('caret'))
+    : el('span', { className: 'unit' }, el('span'));
+  box.append(el('span', { className: 'num' }, n, mark));
+  const showUnit = (u) => {
+    unit = u;
+    mark.firstChild.textContent = { deg: '°', '': units.length > 1 ? '×1' : '' }[u] ?? u;
+  };
+  showUnit(unit);
+  const put = (v) => write(`${f.min < 0 ? v : Math.max(0, v)}${unit}`);
+  const toUnit = (next) => {
+    const v = inUnit((measure(n.value)?.n ?? 0) * worth(unit, f), next, f);
+    showUnit(next);
+    n.value = v;
+    put(v);
+  };
   n.oninput = () => {
-    const v = parseFloat(n.value.replace(',', '.'));
-    if (Number.isFinite(v)) put(v);
+    const typed = measure(n.value);
+    if (!typed) return;
+    // “80%” is a number and a unit.
+    if (typed.unit && units.includes(typed.unit)) showUnit(typed.unit);
+    put(typed.n);
   };
   n.onchange = () => {
     const typed = n.value.trim();
     const variable = typed.match(/^(?:var\()?(--[\w\p{L}-]+)\)?$/u)?.[1];
-    if (variable && name) change(name, `var(${variable})`);
+    if (variable && f.name) change(f.name, `var(${variable})`);
     else if (!typed) n.closest('.field')?.clear?.();
     syncControls();
+    drawVariables();
   };
-  n.onfocus = () => n.select();
+  selectAll(n);
   n.onkeydown = (e) => {
-    if (e.key === 'Enter') return n.blur();
+    if (e.key === 'Enter') return void n.blur();
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     e.preventDefault();
+    const step = f.step ?? { '': 0.1, em: 0.1, turn: 0.05, rad: 0.1 }[unit] ?? 1;
     const by = step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * (e.key === 'ArrowUp' ? 1 : -1);
-    const v = digits((parseFloat(n.value.replace(',', '.')) || 0) + by);
-    n.value = min === undefined ? Math.max(0, v) : v;
+    const v = +((measure(n.value)?.n ?? 0) + by).toFixed(3);
+    n.value = f.min < 0 ? v : Math.max(0, v);
     put(+n.value);
   };
-  return (v) => {
-    if (document.activeElement !== n) n.value = digits(+v || 0);
+  /** Shows a CSS value, or a plain number in the unit that suits the field. */
+  return (value) => {
+    if (document.activeElement === n) return;
+    let m = measure(value) ?? { n: 0, unit: '' };
+    if (typeof value === 'number') {
+      const u = usualUnit(f);
+      m = { n: inUnit(value, u, f), unit: u };
+    } else if (!m.unit && !units.includes('')) m.unit = units[0] ?? '';
+    showUnit(m.unit);
+    n.value = +m.n.toFixed(3);
   };
 }
 
+function openUnits(mark, f, units, now, pick) {
+  const menu = $('unit-menu');
+  const base = (measure(mark.previousSibling.value)?.n ?? 0) * worth(now, f);
+  menu.replaceChildren(...units.map((u) => {
+    const b = el('button', { role: 'option', ariaSelected: String(u === now), onclick() {
+      menu.hidePopover();
+      mark.focus();
+      if (u !== now) pick(u);
+    } }, el('b', { textContent: u === 'deg' ? '°' : u || '×1' }), el('span', { textContent: UNIT_NAMES[u] }), el('small', { textContent: inUnit(base, u, f) }));
+    return b;
+  }));
+  menu.showPopover();
+  const at = mark.getBoundingClientRect();
+  menu.style.left = `${Math.min(at.left - 6, innerWidth - menu.offsetWidth - 8)}px`;
+  menu.style.top = `${at.bottom + 4 + menu.offsetHeight > innerHeight ? at.top - menu.offsetHeight - 4 : at.bottom + 4}px`;
+  (menu.querySelector('[aria-selected=true]') ?? menu.firstChild).focus();
+}
+$('unit-menu').onkeydown = (e) => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const all = [...$('unit-menu').children];
+  all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+};
+
 const KINDS = {
   range(f, box, id) {
-    const show = number(box, { ...f, id }, (v) => change(f.name, v + (f.unit ?? '')));
+    const show = number(box, { ...f, id }, (v) => change(f.name, v));
     return {
       sync(v) {
-        const n = parseFloat(v ?? current(f.from));
-        show(Number.isFinite(n) ? n : (f.rest ?? f.min ?? 0));
+        const n = parseFloat(current(f.from));
+        // Most elements have no size of their own: show the one they are drawn at.
+        show(v ?? (Number.isFinite(n) ? n : (f.rest ?? (f.drawn && Math.round(sizeOf(example())?.[f.drawn - 2] ?? 0)) ?? 0)));
         return v !== undefined;
       },
     };
   },
-  // One side of a two-value property: `margin: 0px 4px`, `translate: 0px -2px`.
-  side(f, box, id) {
+  // One value of several: `margin: 0px 4px 0px 4px`, `translate: 0px -2px`.
+  part(f, box, id) {
     const parts = (v) => {
-      const n = (v ?? '').split(/\s+/).filter(Boolean).map((p) => parseFloat(p) || 0);
-      return [n[0] ?? 0, n[1] ?? (f.name === 'margin' ? (n[0] ?? 0) : 0)];
+      // XAML starts from the left, CSS from the top.
+      const found = v ?? current(f.from)?.split(',').map((_, i, all) => all[[1, 2, 3, 0][i]]).join(' ');
+      const n = (found ?? '').split(/\s+/).filter(Boolean).map((p) => (measure(p)?.unit || !measure(p) ? p : `${p}px`));
+      const none = '0px';
+      if (f.count === 2) return [n[0] ?? none, n[1] ?? none];
+      return [n[0] ?? none, n[1] ?? n[0] ?? none, n[2] ?? n[0] ?? none, n[3] ?? n[1] ?? n[0] ?? none];
     };
-    const write = (v) => {
-      const p = parts(resolve(values(text, selector())[f.name] ?? values(text, kind.sel)[f.name], variables(text)));
+    const now = () => resolve(values(text, selector())[f.name] ?? values(text, kind.sel)[f.name], variables(text));
+    const show = number(box, { ...f, id }, (v) => {
+      const p = parts(now());
       p[f.at] = v;
-      change(f.name, p.some(Boolean) ? `${p[0]}px ${p[1]}px` : null);
-    };
-    const show = number(box, { ...f, id, unit: 'px' }, write);
+      change(f.name, p.join(' '));
+    });
     return {
-      clear: () => write(0),
       sync(v) {
-        const n = parts(v)[f.at];
-        show(n);
-        return n !== 0;
+        show(parts(v)[f.at]);
+        return v !== undefined;
       },
     };
   },
@@ -561,19 +714,28 @@ const KINDS = {
       const rest = old.replace(part, '').replace(/^none$/, '').trim();
       change(f.name, [rest, value].filter(Boolean).join(' ') || null);
     };
-    const show = number(box, { ...f, id }, (v) => write(`${f.fn}(${v}${f.unit})`));
+    const show = number(box, { ...f, id }, (v) => write(`${f.fn}(${v})`));
     return {
       clear: () => write(null),
       sync(v) {
         const m = v?.match(part)?.[0];
-        let n = m ? parseFloat(m.slice(f.fn.length + 1)) : f.rest;
-        if (m && f.unit === '%' && !m.includes('%')) n *= 100;
-        show(n);
+        show(m ? m.slice(f.fn.length + 1, -1) : f.rest);
         return !!m;
       },
     };
   },
 };
+
+/** A click puts the cursor in the middle of a value; people expect to replace it. */
+function selectAll(input) {
+  let fresh = false;
+  input.addEventListener('pointerdown', () => (fresh = document.activeElement !== input));
+  input.addEventListener('click', () => {
+    if (fresh && input.selectionStart === input.selectionEnd) input.select();
+    fresh = false;
+  });
+  input.addEventListener('focus', () => input.select());
+}
 
 /** The HEX code, and its square: a click opens the browser's color picker. */
 function colorInput(box, id, label, write) {
@@ -584,7 +746,10 @@ function colorInput(box, id, label, write) {
   let alpha = 1;
   const read = () => {
     const typed = hex.value.trim();
-    return readColor(/^[\da-f]{3,8}$/i.test(typed) ? `#${typed}` : typed);
+    const code = typed.match(/^#?([\da-f]{1,8})$/i)?.[1];
+    if (!code) return readColor(typed);
+    // “2” and “24” are short for a gray: #222222, #242424.
+    return readColor(`#${code.length < 3 ? code.repeat(6 / code.length) : code}`);
   };
   const paint = (c, a) => {
     pick.value = c;
@@ -594,9 +759,10 @@ function colorInput(box, id, label, write) {
   const code = () => (pick.value + (alpha < 1 ? hex2(alpha * 255) : '')).toUpperCase();
   hex.oninput = () => {
     const c = read();
-    hex.classList.toggle('wrong', !c);
-    // Half a code is often a valid shorter one, so wait for a complete length.
-    if (c && !/^#?[\da-f]{1,5}$/i.test(hex.value.trim())) {
+    hex.classList.toggle('wrong', !c && !/^#?[\da-f]{0,7}$/i.test(hex.value.trim()));
+    if (c) square.style.setProperty('--now', c[0]);
+    // Four digits are a color with transparency, but far more often six on their way.
+    if (c && !/^#?[\da-f]{4}$/i.test(hex.value.trim())) {
       paint(...c);
       write(code());
     }
@@ -610,8 +776,11 @@ function colorInput(box, id, label, write) {
     hex.classList.remove('wrong');
     hex.value = code();
   };
-  hex.onkeydown = (e) => e.key === 'Enter' && hex.blur();
-  hex.onfocus = () => hex.select();
+  // Braces matter: a handler that returns false cancels the key that was typed.
+  hex.onkeydown = (e) => {
+    if (e.key === 'Enter') hex.blur();
+  };
+  selectAll(hex);
   pick.oninput = () => {
     if (!alpha) alpha = 1; // A new color nobody can see would look broken.
     paint(pick.value, alpha);
@@ -645,8 +814,8 @@ function fillEditor() {
   const turn = line('Angolo', 'rotate');
   let angle = 90;
   const writeGradient = () => change('background', `linear-gradient(${angle}deg, ${from}, ${to})`);
-  const showAngle = number(turn.box, { step: 5, label: 'Angolo', unit: 'deg' }, (v) => {
-    angle = v;
+  const showAngle = number(turn.box, { step: 5, min: -360, label: 'Angolo', units: ['deg'] }, (v) => {
+    angle = parseFloat(v);
     writeGradient();
   });
 
@@ -717,7 +886,7 @@ function readColor(v) {
 
 // ---- Variables -----------------------------------------------------------------------------
 
-const typeOf = (value) => (readColor(value) ? 'color' : /^-?[\d.]+(px|deg|%)?$/.test(value) ? 'size' : 'text');
+const typeOf = (value) => (readColor(value) ? 'color' : measure(value) ? 'size' : 'text');
 const swatch = (value) => {
   const c = resolve(value, variables(text));
   if (!readColor(c)) return null;
@@ -779,11 +948,13 @@ function variableRow(name, first) {
     const c = colorInput(box, '', name, write);
     show = (v) => c(readColor(v) ?? ['#808080', 1]);
   } else if (type === 'size') {
-    const unit = first.match(/[a-z%]*$/)[0];
-    const s = number(box, { label: name, min: -Infinity, step: unit ? 1 : 0.05, unit }, (v) => write(v + unit));
-    show = (v) => s(parseFloat(v));
+    const { unit } = measure(first);
+    const units = ['deg', 'turn', 'rad'].includes(unit) ? ['deg', 'turn', 'rad'] : unit ? ['px', '%', 'em', 'vw', 'vh'] : [''];
+    show = number(box, { label: name, min: -Infinity, units }, write);
   } else {
-    const input = el('input', { ariaLabel: `Valore di ${name}`, spellcheck: false, oninput: () => input.value.trim() && write(input.value.trim()) });
+    const input = el('input', { ariaLabel: `Valore di ${name}`, spellcheck: false, oninput() {
+      if (input.value.trim()) write(input.value.trim());
+    } });
     box.append(input);
     show = (v) => document.activeElement !== input && (input.value = v);
   }
@@ -797,7 +968,9 @@ function variableRow(name, first) {
     }
     replaceText(renameVariable(text, name, next), true, true);
   };
-  label.onkeydown = (e) => e.key === 'Enter' && label.blur();
+  label.onkeydown = (e) => {
+    if (e.key === 'Enter') label.blur();
+  };
   const uses = el('small');
   const remove = el('button', { className: 'link', textContent: 'Elimina', ariaLabel: `Elimina ${name}`, onclick() {
     const n = countUses(text, name);

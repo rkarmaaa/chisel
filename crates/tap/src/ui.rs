@@ -30,15 +30,30 @@ pub fn module() -> HMODULE {
 }
 fn module_anchor() {}
 
-/// The thread that owns the taskbar's windows, or 0 while there is no taskbar.
-pub fn taskbar_thread() -> u32 {
+/// The thread whose elements are ours to style: the taskbar's in Explorer, the one of the main
+/// window in the Start menu. 0 while there is none.
+pub fn home_thread() -> u32 {
     unsafe {
-        let tray = FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null());
-        if tray.is_null() { 0 } else { GetWindowThreadProcessId(tray, std::ptr::null_mut()) }
+        let ours = GetCurrentProcessId();
+        let mut window = std::ptr::null_mut();
+        for class in [w!("Shell_TrayWnd"), w!("Windows.UI.Core.CoreWindow")] {
+            loop {
+                window = FindWindowExW(std::ptr::null_mut(), window, class, PCWSTR::null());
+                if window.is_null() {
+                    break;
+                }
+                let mut process = 0;
+                let thread = GetWindowThreadProcessId(window, &mut process);
+                if process == ours {
+                    return thread;
+                }
+            }
+        }
+        0
     }
 }
 
-/// Creates the message window. Must run on the taskbar's thread.
+/// Creates the message window. Must run on the home thread.
 pub fn create_window() {
     unsafe {
         let class = WNDCLASSEXW {
