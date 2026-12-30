@@ -2,7 +2,7 @@
 //! answers pages it served itself.
 
 use crate::bindings::*;
-use crate::{startup, tap};
+use crate::{startup, tap, tray};
 use chisel_core::pipe::Pipe;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -81,11 +81,19 @@ pub fn run(options: Options) -> Result<(), String> {
         let hub = hub.clone();
         std::thread::spawn(move || work(&hub));
     }
-    if open {
+    let show = move || {
         let url = HSTRING::from(&url);
         let none = PCWSTR::null();
         unsafe { ShellExecuteW(std::ptr::null_mut(), w!("open"), PCWSTR(url.as_ptr()), none, none, 1) };
+    };
+    if open {
+        show();
     }
+    let paused = hub.clone();
+    tray::start(move |c| match c {
+        tray::Command::Edit => show(),
+        tray::Command::Pause => paused.send_css(),
+    });
     // Windows tries IPv6 first for “localhost” and loses a fifth of a second when nobody answers.
     if let Ok(v6) = TcpListener::bind(("::1", port)) {
         let hub = hub.clone();
@@ -122,7 +130,7 @@ impl Hub {
     }
 
     fn send_css(&self) {
-        let css = self.css.lock().unwrap().clone();
+        let css = if tray::is_paused() { String::new() } else { self.css.lock().unwrap().clone() };
         self.send(&json!({ "t": "css", "text": css }));
     }
 
@@ -239,6 +247,8 @@ impl Hub {
                     let text = String::from_utf8_lossy(&body).into_owned();
                     // Remembering the text first keeps the file watcher from echoing it.
                     self.css.lock().unwrap().clone_from(&text);
+                    // Changing the style is asking to see it.
+                    tray::set_paused(false);
                     self.send_css();
                     std::fs::write(&self.options.file, text).is_ok()
                 } else {
@@ -253,7 +263,7 @@ impl Hub {
             }
             ("POST", "/quit") if own => {
                 reply(&stream, "200 OK", "text/plain", b"")?;
-                std::process::exit(0)
+                startup::quit()
             }
             _ => reply(&stream, "404 Not Found", "text/plain", b""),
         }

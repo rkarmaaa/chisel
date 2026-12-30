@@ -15,17 +15,18 @@
   <h1>Chisel</h1>
   <p id="status" role="status"></p>
   <span class="space"></span>
-  <button id="undo" class="icon" title="Annulla (Ctrl+Z)" aria-label="Annulla" disabled data-icon="undo"></button>
-  <button id="redo" class="icon" title="Ripeti (Ctrl+Y)" aria-label="Ripeti" disabled data-icon="redo"></button>
+  <button id="undo" title="Annulla (Ctrl+Z)" aria-label="Annulla" disabled data-icon="undo"></button>
+  <button id="redo" title="Ripeti (Ctrl+Y)" aria-label="Ripeti" disabled data-icon="redo"></button>
   <button id="compare" title="Tieni premuto per vedere la barra originale" data-icon="eye">Originale</button>
   <button popovertarget="themes" data-icon="palette">Temi</button>
   <button id="code-toggle" aria-pressed="true" data-icon="code">CSS</button>
-  <button popovertarget="settings" class="icon" title="Impostazioni" aria-label="Impostazioni" data-icon="gear"></button>
+  <button popovertarget="settings" data-icon="gear">Impostazioni</button>
 </header>
 
 <main>
   <nav id="side" aria-label="Elementi della barra">
     <button id="pick" class="primary" aria-pressed="false" title="Ctrl+Shift+C" data-icon="target">Seleziona sulla barra</button>
+    <button id="vars-open" class="kind" data-icon="braces"><span>Variabili globali</span><small></small></button>
     <div id="kinds"></div>
     <details id="structure">
       <summary>Struttura completa</summary>
@@ -34,16 +35,29 @@
     </details>
   </nav>
 
+  <section id="vars" aria-label="Variabili globali" hidden>
+    <div class="head">
+      <div><h2>Variabili globali</h2><p>Un valore solo, usato in più punti: lo cambi qui e cambia ovunque.</p></div>
+    </div>
+    <div class="add"><span>Aggiungi</span>
+      <button data-new="color" data-icon="drop">Colore</button>
+      <button data-new="size" data-icon="size">Misura</button>
+      <button data-new="text" data-icon="text">Testo</button>
+    </div>
+    <ul id="var-list"></ul>
+    <p id="var-help">Per usarne una clicca il nome di un campo, oppure scrivi <code>--</code> nel CSS.</p>
+  </section>
+
   <section id="look" aria-label="Aspetto">
     <div class="head">
-      <span id="badge"></span>
       <div><h2 id="name"></h2><p id="count"></p></div>
       <button id="reset" data-icon="trash">Azzera</button>
     </div>
     <p id="only" hidden><span></span><button id="all">Torna a tutti</button></p>
+    <div id="states" role="group" aria-label="Stato"></div>
     <div id="controls"></div>
     <details id="single">
-      <summary>Personalizza una sola app</summary>
+      <summary>Una sola app</summary>
       <p>Queste modifiche valgono solo per l'app scelta e vincono su quelle comuni.</p>
       <div id="apps"></div>
     </details>
@@ -56,9 +70,11 @@
   </section>
 
   <section id="code" aria-label="Foglio di stile">
+    <div id="chips" aria-label="Inserisci una variabile"></div>
     <div class="editor">
       <pre id="paint" aria-hidden="true"></pre>
       <textarea id="css" spellcheck="false" autocomplete="off" wrap="off" aria-label="CSS"></textarea>
+      <ul id="suggest" role="listbox" aria-label="Variabili" hidden></ul>
     </div>
     <ul id="problems" aria-label="Problemi"></ul>
     <p id="file"></p>
@@ -70,11 +86,11 @@
   <p>Un tema sostituisce lo stile attuale. Puoi sempre annullare.</p>
   <div id="cards"></div>
   <div class="actions">
-    <button id="import" data-icon="import">Importa</button>
+    <button id="import" data-icon="import">Importa un tema</button>
     <input id="theme-file" type="file" accept=".css" hidden>
     <span class="space"></span>
     <input id="theme-name" placeholder="Nome del tuo tema" aria-label="Nome del tema">
-    <button id="export" class="primary" data-icon="export">Esporta</button>
+    <button id="export" class="primary"  data-icon="export">Esporta</button>
   </div>
 </div>
 
@@ -84,6 +100,8 @@
   <p>Puoi chiudere questa scheda quando hai finito: lo stile resta attivo e l'editor si spegne da solo.</p>
   <button id="quit" data-icon="power">Chiudi Chisel e ripristina la barra</button>
 </div>
+
+<div id="var-menu" popover></div>
 
 <p id="toast" role="status" hidden></p>
 <datalist id="fonts"><option>Segoe UI Variable</option><option>Segoe UI</option><option>Bahnschrift</option><option>Cascadia Code</option><option>Consolas</option><option>Georgia</option><option>Sitka Text</option><option>Trebuchet MS</option></datalist>

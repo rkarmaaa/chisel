@@ -36,3 +36,17 @@ test('an unfinished rule does not throw', () => {
     set(t, 'A', 'b', null);
   }
 });
+
+test('variables', async () => {
+  const { countUses, removeVariable, renameVariable, resolve, setVariable, variables } = await import('./sheet.js');
+  const start = '/* mio */\n\nA {\n  color: var(--a);\n  width: calc(var( --a , 2px));\n}\n';
+  const one = setVariable(start, '--a', 'red');
+  assert.equal(one, `/* mio */\n\n:root {\n  --a: red;\n}\n\n${start.slice(11)}`);
+  const two = setVariable(setVariable(one, '--a', 'blue'), '--ab', 'var(--a)');
+  assert.deepEqual(variables(two), { '--a': 'blue', '--ab': 'var(--a)' });
+  assert.equal(countUses(two, '--a'), 3);
+  assert.equal(resolve('1px var(--ab) var(--no, 3px)', variables(two)), '1px blue 3px');
+  assert.deepEqual(variables(renameVariable(two, '--a', '--z')), { '--z': 'blue', '--ab': 'var(--z)' });
+  assert.equal(resolve('var(--x)', { '--x': 'var(--x)' }), 'var(--x)');
+  assert.equal(removeVariable(one, '--a'), '/* mio */\n\nA {\n  color: red;\n  width: calc(red);\n}\n');
+});

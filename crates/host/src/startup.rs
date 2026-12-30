@@ -78,6 +78,12 @@ pub fn stop_when_asked() {
     unsafe { WaitForSingleObject(event as HANDLE, 0) };
     std::thread::spawn(move || {
         unsafe { WaitForSingleObject(event as HANDLE, u32::MAX) };
-        std::process::exit(0);
+        quit();
     });
+}
+
+/// Ends Chisel. The tap notices and puts the taskbar back.
+pub fn quit() -> ! {
+    crate::tray::remove();
+    std::process::exit(0)
 }

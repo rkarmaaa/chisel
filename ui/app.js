@@ -1,6 +1,6 @@
-import { appName, CATALOG, matches, short } from './catalog.js';
+import { appName, CATALOG, matches, short, STATES, withState } from './catalog.js';
 import { icon } from './icons.js';
-import { lineOf, normalize, rules, set, values } from './sheet.js';
+import { countUses, normalize, removeVariable, renameVariable, resolve, rules, set, setVariable, values, variables } from './sheet.js';
 import { exportTheme, localFiles, readTheme, THEMES } from './themes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -11,13 +11,12 @@ const el = (tag, props = {}, ...kids) => {
 };
 document.querySelectorAll('[data-icon]').forEach((b) => b.prepend(icon(b.dataset.icon)));
 
-const COLORS = { Barra: '#3b6cf0', App: '#d9702a', 'Area di notifica': '#16906a', Altro: '#7a5ae0' };
-
 let text = '';
 let connected = false;
 let nodes = []; // { h, ty, id, title, r, path }
 let kind = null; // what is being styled
 let app = null; // set while styling a single app
+let state = null; // set while styling one state, such as `active`
 let props = [];
 let applied = { rules: [], errors: [] };
 
@@ -26,7 +25,7 @@ let applied = { rules: [], errors: [] };
 const post = (path, body = '') => fetch(path, { method: 'POST', headers: { 'X-Chisel': '1' }, body }).catch(() => null);
 const send = (message) => post('/send', JSON.stringify(message));
 
-// Dragging a slider makes many versions of the style: only the latest is worth sending.
+// Holding an arrow key makes many versions of the style: only the latest is worth sending.
 let sending = false;
 let waiting = false;
 async function pushCss() {
@@ -131,6 +130,7 @@ function replaceText(next, remember = true, own = false) {
   $('undo').disabled = !past.length;
   $('redo').disabled = !future.length;
   if (remember) pushCss();
+  drawVariables();
   syncControls();
   drawStyled();
 }
@@ -184,7 +184,10 @@ function paintCode() {
   }
   $('paint').replaceChildren(...out, text.slice(at) + '\n');
 }
-$('css').oninput = () => replaceText($('css').value);
+$('css').oninput = () => {
+  replaceText($('css').value);
+  suggest();
+};
 $('css').onscroll = () => ($('paint').style.translate = `${-$('css').scrollLeft}px ${-$('css').scrollTop}px`);
 $('code-toggle').onclick = () => {
   const hidden = document.body.classList.toggle('no-code');
@@ -196,7 +199,7 @@ function goToLine(line) {
   const start = lines.slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
   $('css').focus();
   $('css').setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
-  $('css').scrollTop = (line - 4) * 21;
+  $('css').scrollTop = (line - 4) * 22;
 }
 
 function drawProblems() {
@@ -224,9 +227,7 @@ function drawKinds() {
     ...CATALOG.flatMap(([group, list]) => {
       const there = list.map((k) => [k, visible(find(k.sel)).length]).filter(([, n]) => n);
       if (!there.length) return [];
-      const box = el('div', {}, ...there.map(([k, n]) => kindButton({ ...k, group }, n)));
-      box.style.setProperty('--c', COLORS[group]);
-      return [el('h3', { textContent: group }), box];
+      return [el('h3', { textContent: group }), ...there.map(([k, n]) => kindButton(k, n))];
     }),
   );
   drawUnique();
@@ -255,11 +256,13 @@ $('structure').ontoggle = drawUnique;
 $('filter').oninput = drawUnique;
 
 const custom = (sel, ty) => ({
-  name: sel, icon: 'app', sel, group: 'Altro',
+  name: sel, icon: 'app', sel,
+  // Parts of a button follow the state the button is in.
+  states: find(sel)[0]?.path.some((n) => /(Button|IconView)$/.test(n.ty) && !n.ty.startsWith('Windows.')) ? ['active', 'hover', 'pressed'] : undefined,
   show: ty === 'TextBlock' ? ['text', 'move', 'look'] : ty === 'Image' ? ['image', 'icon', 'move', 'look'] : ['fill', 'glass', 'border', 'text', 'space', 'size', 'move', 'look'],
 });
 
-const known = () => CATALOG.flatMap(([group, list]) => list.map((k) => ({ ...k, group })));
+const known = () => CATALOG.flatMap(([, list]) => list);
 
 /** The shared kind for a picked element: the closest one around it. */
 function kindOf(h) {
@@ -278,17 +281,18 @@ function markKind(h) {
   for (const b of $('kinds').querySelectorAll('.kind')) b.style.outline = b.dataset.sel === sel ? '2px solid var(--orange)' : '';
 }
 
+const plain = (s) => s.replace(/\[.*?\]|:\w+(?!\()/g, '');
 function drawStyled() {
   const styled = rules(text).filter((r) => r.decls.length).map((r) => r.selector);
-  for (const b of document.querySelectorAll('.kind')) {
-    b.classList.toggle('styled', styled.some((s) => s === b.dataset.sel || (b.dataset.sel.startsWith('TaskListButton') && s.replace(/\[.*?\]/, '') === b.dataset.sel)));
+  for (const b of document.querySelectorAll('.kind[data-sel]')) {
+    b.classList.toggle('styled', styled.some((s) => s === b.dataset.sel || (b.dataset.sel.startsWith('TaskListButton') && plain(s) === b.dataset.sel) || plain(s) === b.dataset.sel));
     b.ariaCurrent = String(b.dataset.sel === kind?.sel);
   }
 }
 
 function picking(on) {
   $('pick').ariaPressed = String(on);
-  $('pick').lastChild.textContent = on ? 'Clicca un punto della barra' : 'Seleziona sulla barra';
+  $('pick').lastChild.textContent = on ? 'Clicca sulla barra' : 'Seleziona sulla barra';
   if (!on) markKind(null);
 }
 $('pick').onclick = () => {
@@ -299,16 +303,17 @@ $('pick').onclick = () => {
 
 // ---- What is being styled ------------------------------------------------------------------
 
-const selector = () => (app ? kind.sel.replace('TaskListButton', `TaskListButton[title^="${app}"]`) : kind.sel);
+const selectorFor = (state) => withState(app ? kind.sel.replace('TaskListButton', `TaskListButton[title^="${app}"]`) : kind.sel, state);
+const selector = () => selectorFor(state);
 const example = () => visible(find(kind?.sel ?? ''))[0] ?? find(kind?.sel ?? '')[0];
 
-function choose(k, only = null) {
+function choose(k, only = null, when = null) {
   kind = k;
   app = only;
+  state = when;
+  showVariables(false);
   props = [];
   $('look').scrollTop = 0;
-  $('look').style.setProperty('--c', COLORS[k.group]);
-  $('badge').replaceChildren(icon(k.icon));
   drawHead();
   drawControls();
   drawStyled();
@@ -321,18 +326,31 @@ function drawHead() {
   if (!kind) return;
   $('name').textContent = kind.name;
   const n = visible(find(kind.sel)).length;
-  $('count').textContent = n === 1 ? '1 elemento' : `${n} elementi, stesso stile per tutti`;
+  $('count').textContent = n === 1 ? '1 elemento' : `${n} elementi, stesso stile`;
+  drawStates();
   $('only').hidden = !app;
   $('only').firstChild.textContent = `Stai modificando solo ${app}`;
   if (document.activeElement !== $('selector')) $('selector').value = selector();
   $('single').hidden = !kind.single;
   if (kind.single) {
     const names = [...new Set(find('TaskListButton').map((b) => b.title && appName(b.title)).filter(Boolean))];
-    $('apps').replaceChildren(...names.map((name) => el('button', { textContent: name, ariaPressed: String(name === app), onclick: () => choose(kind, name) })));
+    $('apps').replaceChildren(...names.map((name) => el('button', { textContent: name, ariaPressed: String(name === app), onclick: () => choose(kind, name, state) })));
   }
   $('reset').disabled = !Object.keys(values(text, selector())).length;
 }
-$('all').onclick = () => choose(kind);
+function drawStates() {
+  const word = (s) => STATES[s][kind.tray ? 1 : 0] ?? STATES[s][0];
+  const all = kind.states ? [null, ...kind.states] : [];
+  $('states').replaceChildren(
+    ...all.map((s) => el('button', {
+      textContent: s ? word(s) : 'Sempre',
+      className: s && Object.keys(values(text, selectorFor(s))).length ? 'own' : '',
+      ariaPressed: String(s === state),
+      onclick: () => choose(kind, app, s),
+    })),
+  );
+}
+$('all').onclick = () => choose(kind, null, state);
 $('selector').onchange = () => {
   const s = normalize($('selector').value);
   if (s) choose(known().find((k) => k.sel === s) ?? custom(s, short(find(s)[0]?.ty ?? '')));
@@ -346,41 +364,41 @@ $('reset').onclick = () => {
 // ---- Controls ------------------------------------------------------------------------------
 
 const GROUPS = {
-  fill: ['Sfondo', 'drop', [{ kind: 'fill', label: '' }]],
-  glass: ['Effetti', 'glass', [
-    { name: 'backdrop-filter', label: 'Sfocatura', kind: 'filter', fn: 'blur', unit: 'px', max: 80, rest: 0 },
-    { name: 'backdrop-filter', label: 'Saturazione', kind: 'filter', fn: 'saturate', unit: '%', max: 200, rest: 100 },
-    { name: 'grain', label: 'Grana', kind: 'range', max: 0.5, step: 0.01, rest: 0 },
+  fill: ['Sfondo', [{ kind: 'fill', label: '' }]],
+  glass: ['Effetti', [
+    { name: 'backdrop-filter', label: 'Sfocatura', icon: 'blur', kind: 'filter', fn: 'blur', unit: 'px', max: 80, rest: 0 },
+    { name: 'backdrop-filter', label: 'Saturazione', icon: 'contrast', kind: 'filter', fn: 'saturate', unit: '%', max: 200, rest: 100 },
+    { name: 'grain', label: 'Grana', icon: 'grain', kind: 'range', max: 0.5, step: 0.01, rest: 0 },
   ]],
-  border: ['Bordo', 'border', [
-    { name: 'border-radius', label: 'Angoli', kind: 'range', max: 30, unit: 'px' },
-    { name: 'border-width', label: 'Spessore', kind: 'range', max: 6, step: 0.5, unit: 'px' },
-    { name: 'border-color', label: 'Colore', kind: 'color' },
+  border: ['Bordo', [
+    { name: 'border-radius', label: 'Angoli', icon: 'corner', kind: 'range', max: 30, unit: 'px' },
+    { name: 'border-width', label: 'Spessore', icon: 'weight', kind: 'range', max: 6, step: 0.5, unit: 'px' },
+    { name: 'border-color', label: 'Colore', icon: 'drop', kind: 'color' },
   ]],
-  text: ['Testo', 'text', [
-    { name: 'color', label: 'Colore', kind: 'color', from: ['Foreground'] },
-    { name: 'font-family', label: 'Font', kind: 'text', list: 'fonts', hint: 'Segoe UI Variable' },
-    { name: 'font-size', label: 'Dimensione', kind: 'range', min: 6, max: 30, unit: 'px', rest: 12, from: ['FontSize'] },
-    { name: 'font-weight', label: 'Peso', kind: 'range', min: 100, max: 900, step: 100, rest: 400 },
+  text: ['Testo', [
+    { name: 'color', label: 'Colore', icon: 'drop', kind: 'color', from: ['Foreground'] },
+    { name: 'font-family', label: 'Font', icon: 'font', kind: 'text', list: 'fonts', hint: 'Segoe UI Variable' },
+    { name: 'font-size', label: 'Dimensione', icon: 'text', kind: 'range', min: 6, max: 30, unit: 'px', rest: 12, from: ['FontSize'] },
+    { name: 'font-weight', label: 'Peso', icon: 'weight', kind: 'range', min: 100, max: 900, step: 100, rest: 400 },
   ]],
-  image: ['Immagine', 'image', [{ name: 'icon', label: 'File', kind: 'path', hint: 'C:/icone/app.png' }]],
-  icon: ['Dimensione', 'size', [{ name: 'width', label: 'Lato', kind: 'range', min: 8, max: 44, unit: 'px', rest: 24, from: ['Width'] }]],
-  size: ['Misure', 'size', [
-    { name: 'width', label: 'Larghezza', kind: 'range', max: 60, unit: 'px', from: ['Width'] },
-    { name: 'height', label: 'Altezza', kind: 'range', max: 48, unit: 'px', from: ['Height'] },
+  image: ['Immagine', [{ name: 'icon', label: 'File', icon: 'image', kind: 'path', hint: 'C:/icone/app.png' }]],
+  icon: ['Misure', [{ name: 'width', label: 'Lato', icon: 'size', kind: 'range', min: 8, max: 44, unit: 'px', rest: 24, from: ['Width'] }]],
+  size: ['Misure', [
+    { name: 'width', label: 'Larghezza', icon: 'wide', kind: 'range', max: 60, unit: 'px', from: ['Width'] },
+    { name: 'height', label: 'Altezza', icon: 'tall', kind: 'range', max: 48, unit: 'px', from: ['Height'] },
   ]],
-  space: ['Spaziatura', 'move', [
-    { name: 'margin', label: 'Tra gli elementi', kind: 'side', at: 1, max: 20 },
-    { name: 'margin', label: 'Sopra e sotto', kind: 'side', at: 0, max: 16 },
+  space: ['Margini', [
+    { name: 'margin', label: 'Ai lati', icon: 'sides', kind: 'side', at: 1, max: 20 },
+    { name: 'margin', label: 'Sopra e sotto', icon: 'ends', kind: 'side', at: 0, max: 16 },
   ]],
-  move: ['Trasformazione', 'size', [
-    { name: 'scale', label: 'Scala', kind: 'range', min: 0.3, max: 1.8, step: 0.01, rest: 1 },
-    { name: 'rotate', label: 'Rotazione', kind: 'range', min: -180, max: 180, unit: 'deg', rest: 0 },
-    { name: 'translate', label: 'Verticale', kind: 'side', at: 1, min: -14, max: 14 },
+  move: ['Trasforma', [
+    { name: 'scale', label: 'Scala', icon: 'size', kind: 'range', min: 0.3, max: 1.8, step: 0.01, rest: 1 },
+    { name: 'rotate', label: 'Rotazione', icon: 'rotate', kind: 'range', min: -180, max: 180, unit: 'deg', rest: 0 },
+    { name: 'translate', label: 'Sposta in giù', icon: 'down', kind: 'side', at: 1, min: -14, max: 14 },
   ]],
-  look: ['Visibilità', 'eye', [
-    { name: 'opacity', label: 'Opacità', kind: 'range', max: 1, step: 0.01, rest: 1 },
-    { name: 'display', label: 'Nascondi', kind: 'check', value: 'none' },
+  look: ['Visibilità', [
+    { name: 'opacity', label: 'Opacità', icon: 'eye', kind: 'range', max: 1, step: 0.01, rest: 1 },
+    { name: 'display', label: 'Nascondi', icon: 'hidden', kind: 'check', value: 'none' },
   ]],
 };
 
@@ -392,55 +410,81 @@ function drawControls() {
   live = [];
   $('controls').replaceChildren(
     ...kind.show.map((g) => {
-      const [title, i, fields] = GROUPS[g];
-      return el('fieldset', {}, el('legend', {}, icon(i), title), ...fields.flatMap((f) => (f.kind === 'fill' ? fillEditor() : [row(f)])));
+      const [title, fields] = GROUPS[g];
+      const inside = el('div', { className: 'fields' }, ...fields.flatMap((f) => (f.kind === 'fill' ? fillEditor() : [field(f)])));
+      return el('section', { className: 'line' }, el('h3', { textContent: title }), inside);
     }),
   );
   syncControls();
 }
 
-function row(f) {
-  const id = `f-${f.label}-${f.name}`;
-  const box = el('div', { className: 'in' });
-  const r = el('div', { className: 'row' }, el('label', { textContent: f.label, htmlFor: id }), box);
-  const { sync, clear } = KINDS[f.kind](f, box, id);
-  r.append(el('button', { className: 'clear', title: 'Togli', ariaLabel: `Togli ${f.label}`, onclick: () => (clear ? clear() : change(f.name, null)) }, icon('close')));
-  live.push((now) => r.classList.toggle('set', sync(now[f.name])));
+/** `raggio 12 px`: the name opens a menu, the value is typed in place. */
+function shell(name, f) {
+  const box = el('span', { className: 'in' });
+  const label = el('button', { className: 'label', title: 'Variabili e altro' }, icon(f.icon), name.toLowerCase());
+  const r = el('span', { className: 'field' }, label, box);
+  label.onclick = () => openMenu(f, r, label);
+  return { r, label, box };
+}
+
+function field(f) {
+  const { r, label, box } = shell(f.label, f);
+  const { sync, clear } = KINDS[f.kind](f, box, `f-${f.name}-${f.label}`);
+  r.clear = clear ?? (() => change(f.name, null));
+  live.push((now, own) => {
+    const set = sync(now[f.name]);
+    r.classList.toggle('set', set && own[f.name] !== undefined);
+    tagVariable(r, label, own[f.name], f.kind);
+  });
   return r;
 }
 
 function syncControls() {
   if (!kind) return;
-  const now = values(text, selector());
-  live.forEach((f) => f(now));
+  const all = variables(text);
+  const own = values(text, selector());
+  // What isn't set for this state, or this app, looks the way it does in general.
+  const now = Object.assign({}, ...[values(text, kind.sel), values(text, selectorFor(null)), own]);
+  for (const name in now) now[name] = resolve(now[name], all);
+  live.forEach((f) => f(now, own));
   drawHead();
 }
 
-/** A slider with a number beside it, for reaching exact values. */
-function slider(box, { id = '', label = '', min = 0, max, step = 1, unit = '' }, write) {
-  const range = el('input', { type: 'range', id, min, max, step, ariaLabel: label });
-  const n = el('input', { className: 'n', inputMode: 'decimal', ariaLabel: `${label}, valore` });
-  const fill = () => range.style.setProperty('--p', `${((range.value - min) / (max - min)) * 100}%`);
-  range.oninput = () => {
-    n.value = range.value;
-    fill();
-    write(+range.value);
+/** A number to type, or to change with the arrow keys: Shift for bigger steps, Alt for smaller. */
+function number(box, { id = '', label = '', min, max, step = 1, unit = '', name }, write) {
+  const n = el('input', { id, inputMode: 'decimal', ariaLabel: label, autocomplete: 'off', spellcheck: false });
+  box.append(el('span', { className: 'num' }, n, el('span', { className: 'unit', textContent: unit === 'deg' ? '°' : unit })));
+  const digits = (v) => +v.toFixed(3);
+  const put = (v) => write(digits(min === undefined ? Math.max(0, v) : v));
+  n.oninput = () => {
+    const v = parseFloat(n.value.replace(',', '.'));
+    if (Number.isFinite(v)) put(v);
   };
   n.onchange = () => {
-    const v = parseFloat(n.value.replace(',', '.'));
-    if (Number.isFinite(v)) write(v);
+    const typed = n.value.trim();
+    const variable = typed.match(/^(?:var\()?(--[\w\p{L}-]+)\)?$/u)?.[1];
+    if (variable && name) change(name, `var(${variable})`);
+    else if (!typed) n.closest('.field')?.clear?.();
+    syncControls();
   };
-  box.append(range, n, el('span', { className: 'unit', textContent: unit === 'deg' ? '°' : unit }));
+  n.onfocus = () => n.select();
+  n.onkeydown = (e) => {
+    if (e.key === 'Enter') return n.blur();
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const by = step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * (e.key === 'ArrowUp' ? 1 : -1);
+    const v = digits((parseFloat(n.value.replace(',', '.')) || 0) + by);
+    n.value = min === undefined ? Math.max(0, v) : v;
+    put(+n.value);
+  };
   return (v) => {
-    range.value = v;
-    if (document.activeElement !== n) n.value = v;
-    fill();
+    if (document.activeElement !== n) n.value = digits(+v || 0);
   };
 }
 
 const KINDS = {
   range(f, box, id) {
-    const show = slider(box, { ...f, id }, (v) => change(f.name, v + (f.unit ?? '')));
+    const show = number(box, { ...f, id }, (v) => change(f.name, v + (f.unit ?? '')));
     return {
       sync(v) {
         const n = parseFloat(v ?? current(f.from));
@@ -456,11 +500,11 @@ const KINDS = {
       return [n[0] ?? 0, n[1] ?? (f.name === 'margin' ? (n[0] ?? 0) : 0)];
     };
     const write = (v) => {
-      const p = parts(values(text, selector())[f.name]);
+      const p = parts(resolve(values(text, selector())[f.name] ?? values(text, kind.sel)[f.name], variables(text)));
       p[f.at] = v;
       change(f.name, p.some(Boolean) ? `${p[0]}px ${p[1]}px` : null);
     };
-    const show = slider(box, { ...f, id, unit: 'px' }, write);
+    const show = number(box, { ...f, id, unit: 'px' }, write);
     return {
       clear: () => write(0),
       sync(v) {
@@ -471,7 +515,7 @@ const KINDS = {
     };
   },
   text(f, box, id) {
-    const input = el('input', { id, placeholder: f.hint ?? '', spellcheck: false, autocomplete: 'off' });
+    const input = el('input', { id, placeholder: f.hint ?? '', ariaLabel: f.label, spellcheck: false, autocomplete: 'off' });
     if (f.list) input.setAttribute('list', f.list);
     input.oninput = () => change(f.name, input.value.trim() || null);
     box.append(input);
@@ -484,7 +528,7 @@ const KINDS = {
   },
   // People paste paths; the CSS needs url("…").
   path(f, box, id) {
-    const input = el('input', { id, placeholder: f.hint, spellcheck: false, autocomplete: 'off' });
+    const input = el('input', { id, placeholder: f.hint, ariaLabel: f.label, spellcheck: false, autocomplete: 'off' });
     input.onchange = () => change(f.name, toUrl(input.value));
     box.append(input);
     return {
@@ -495,7 +539,7 @@ const KINDS = {
     };
   },
   check(f, box, id) {
-    const input = el('input', { type: 'checkbox', id });
+    const input = el('input', { type: 'checkbox', id, ariaLabel: f.label });
     input.onchange = () => change(f.name, input.checked ? f.value : null);
     box.append(input);
     return { sync: (v) => ((input.checked = v === f.value), v !== undefined) };
@@ -509,7 +553,7 @@ const KINDS = {
       },
     };
   },
-  // backdrop-filter holds two values, so each slider rewrites only its own part.
+  // backdrop-filter holds two values, so each field rewrites only its own part.
   filter(f, box, id) {
     const part = new RegExp(`${f.fn}\\([^)]*\\)`);
     const write = (value) => {
@@ -517,7 +561,7 @@ const KINDS = {
       const rest = old.replace(part, '').replace(/^none$/, '').trim();
       change(f.name, [rest, value].filter(Boolean).join(' ') || null);
     };
-    const show = slider(box, { ...f, id }, (v) => write(`${f.fn}(${v}${f.unit})`));
+    const show = number(box, { ...f, id }, (v) => write(`${f.fn}(${v}${f.unit})`));
     return {
       clear: () => write(null),
       sync(v) {
@@ -531,80 +575,118 @@ const KINDS = {
   },
 };
 
+/** The HEX code, and its square: a click opens the browser's color picker. */
 function colorInput(box, id, label, write) {
-  const pick = el('input', { type: 'color', id, ariaLabel: label });
-  box.append(pick);
-  let alpha = 100;
-  const out = () => write(pick.value + (alpha >= 100 ? '' : hex2(alpha * 2.55)));
-  const show = slider(box, { max: 100, label: `Opacità ${label}`, unit: '%' }, (v) => {
-    alpha = v;
-    out();
-  });
+  const pick = el('input', { type: 'color', ariaLabel: `Scegli ${label || 'il colore'}` });
+  const hex = el('input', { className: 'hex', id, ariaLabel: `${label || 'Colore'}, codice HEX`, autocomplete: 'off', spellcheck: false, maxLength: 64 });
+  const square = el('span', { className: 'square' }, pick);
+  box.append(hex, square);
+  let alpha = 1;
+  const read = () => {
+    const typed = hex.value.trim();
+    return readColor(/^[\da-f]{3,8}$/i.test(typed) ? `#${typed}` : typed);
+  };
+  const paint = (c, a) => {
+    pick.value = c;
+    alpha = a;
+    square.style.setProperty('--now', c + hex2(a * 255));
+  };
+  const code = () => (pick.value + (alpha < 1 ? hex2(alpha * 255) : '')).toUpperCase();
+  hex.oninput = () => {
+    const c = read();
+    hex.classList.toggle('wrong', !c);
+    // Half a code is often a valid shorter one, so wait for a complete length.
+    if (c && !/^#?[\da-f]{1,5}$/i.test(hex.value.trim())) {
+      paint(...c);
+      write(code());
+    }
+  };
+  hex.onchange = () => {
+    const c = read();
+    if (c) {
+      paint(...c);
+      write(code());
+    }
+    hex.classList.remove('wrong');
+    hex.value = code();
+  };
+  hex.onkeydown = (e) => e.key === 'Enter' && hex.blur();
+  hex.onfocus = () => hex.select();
   pick.oninput = () => {
-    if (!alpha) alpha = 100; // A new color nobody can see would look broken.
-    out();
+    if (!alpha) alpha = 1; // A new color nobody can see would look broken.
+    paint(pick.value, alpha);
+    hex.value = code();
+    write(code());
   };
   return ([c, a]) => {
-    pick.value = c;
-    alpha = Math.round(a * 100);
-    show(alpha);
+    paint(c, a);
+    if (document.activeElement !== hex) hex.value = code();
   };
 }
 
-const SWATCHES = ['#0f1218', '#262b38', '#f4f1ea', '#3b6cf0', '#7a5ae0', '#d6457f', '#e5533d', '#f0a13a', '#1fa97a', '#17a3b8'];
+const SWATCHES = ['#111111', '#2B2B2B', '#F2F2F2', '#3B6CF0', '#17A3B8', '#1FA97A', '#F0A13A', '#E5533D', '#D6457F', '#7A5AE0'];
 
 /** Color, gradient or picture: three ways to fill the same property. */
 function fillEditor() {
-  const line = (label) => el('div', { className: 'row' }, el('label', { textContent: label }), el('div', { className: 'in' }));
-  const color = line('Colore');
-  const swatches = el('div', { className: 'swatches' }, ...SWATCHES.map((c) => {
+  const line = (label, i) => shell(label, { name: 'background', icon: i, kind: label === 'Colore' ? 'color' : '' });
+  const color = line('Colore', 'drop');
+  const swatches = el('span', { className: 'swatches' }, ...SWATCHES.map((c) => {
     const b = el('button', { title: c, ariaLabel: `Colore ${c}`, onclick: () => change('background', c) });
     b.style.background = c;
     return b;
   }));
-  const showColor = colorInput(color.lastChild, '', 'Colore', (v) => change('background', v));
+  const showColor = colorInput(color.box, '', 'Colore', (v) => change('background', v));
 
-  const ends = line('Colori');
-  const a = el('input', { type: 'color', value: '#7a5ae0', ariaLabel: 'Primo colore' });
-  const b = el('input', { type: 'color', value: '#17a3b8', ariaLabel: 'Secondo colore' });
-  ends.lastChild.append(a, b);
-  const turn = line('Direzione');
+  const ends = line('Da', 'drop');
+  const second = line('A', 'drop');
+  let [from, to] = ['#7a5ae0', '#17a3b8'];
+  const showFrom = colorInput(ends.box, '', 'Primo colore', (v) => ((from = v), writeGradient()));
+  const showTo = colorInput(second.box, '', 'Secondo colore', (v) => ((to = v), writeGradient()));
+  const turn = line('Angolo', 'rotate');
   let angle = 90;
-  const writeGradient = () => change('background', `linear-gradient(${angle}deg, ${a.value}, ${b.value})`);
-  const showAngle = slider(turn.lastChild, { max: 360, step: 5, label: 'Direzione', unit: 'deg' }, (v) => {
+  const writeGradient = () => change('background', `linear-gradient(${angle}deg, ${from}, ${to})`);
+  const showAngle = number(turn.box, { step: 5, label: 'Angolo', unit: 'deg' }, (v) => {
     angle = v;
     writeGradient();
   });
-  a.oninput = b.oninput = writeGradient;
 
-  const image = line('File');
+  const image = line('File', 'image');
   const path = el('input', { placeholder: 'C:/immagini/sfondo.png', spellcheck: false, ariaLabel: 'File immagine' });
   path.onchange = () => change('background', toUrl(path.value));
-  image.lastChild.append(path);
+  image.box.append(path);
+  for (const f of [color, ends, second, turn, image]) {
+    f.r.classList.add('set');
+    f.r.clear = () => change('background', null);
+  }
 
-  const panes = { Originale: [], Colore: [color, swatches], Sfumatura: [ends, turn], Immagine: [image] };
+  const panes = { Originale: [], Nessuno: [], Colore: [color.r, swatches], Sfumatura: [ends.r, second.r, turn.r], Immagine: [image.r] };
   let tab = null;
-  const tabs = el('div', { className: 'tabs' }, ...Object.keys(panes).map((name) => el('button', {
-    textContent: name,
+  const looks = { Originale: 'undo', Nessuno: 'none', Colore: 'drop', Sfumatura: 'gradient', Immagine: 'image' };
+  const tabs = el('span', { className: 'tabs' }, ...Object.keys(panes).map((name) => el('button', {
     onclick() {
       tab = name;
       if (name === 'Originale') change('background', null);
+      else if (name === 'Nessuno') change('background', 'transparent');
       else if (name === 'Sfumatura') writeGradient();
-      else if (name === 'Colore' && !readColor(values(text, selector()).background)) change('background', '#262b38');
+      else if (name === 'Colore' && !(readColor(resolve(values(text, selector()).background, variables(text)))?.[1] > 0)) change('background', '#2B2B2B');
       syncControls();
     },
-  })));
-  live.push((now) => {
-    const v = now.background;
-    const found = v === undefined ? 'Originale' : v.startsWith('linear-gradient') ? 'Sfumatura' : v.startsWith('url(') ? 'Immagine' : 'Colore';
+  }, icon(looks[name]), name.toLowerCase())));
+  live.push((now, own) => {
+    const v = own.background === undefined ? undefined : now.background;
+    tabs.firstChild.lastChild.textContent = state ? 'come sempre' : 'originale';
+    tagVariable(color.r, color.label, own.background, 'color');
+    const found = v === undefined ? 'Originale' : v === 'transparent' || v === 'none' ? 'Nessuno' : v.startsWith('linear-gradient') ? 'Sfumatura' : v.startsWith('url(') ? 'Immagine' : 'Colore';
     // The picture tab stays open while its path is still empty.
     if (tab !== 'Immagine' || found !== 'Originale') tab = found;
-    for (const t of tabs.children) t.ariaPressed = String(t.textContent === tab);
+    [...tabs.children].forEach((t, i) => (t.ariaPressed = String(Object.keys(panes)[i] === tab)));
     for (const [name, rows] of Object.entries(panes)) rows.forEach((r) => (r.hidden = name !== tab));
-    if (found === 'Colore') showColor(readColor(v) ?? ['#262b38', 1]);
-    const m = v?.match(/^linear-gradient\((\d+)deg, (#[\da-f]{6})[^,]*, (?:.*, )?(#[\da-f]{6})[^,]*\)$/i);
-    if (m) [angle, a.value, b.value] = [+m[1], m[2], m[3]];
+    if (found === 'Colore') showColor(readColor(v) ?? ['#2B2B2B', 1]);
+    const m = v?.match(/^linear-gradient\(([\d.]+)deg, (#[\da-f]+)[^,]*, (?:.*, )?(#[\da-f]+)[^,]*\)$/i);
+    if (m) [angle, from, to] = [+m[1], m[2], m[3]];
     showAngle(angle);
+    showFrom(readColor(from));
+    showTo(readColor(to));
     if (document.activeElement !== path) path.value = found === 'Immagine' ? fromUrl(v) : '';
   });
   return [tabs, ...Object.values(panes).flat()];
@@ -633,6 +715,223 @@ function readColor(v) {
   return [`#${hex2(r)}${hex2(g)}${hex2(b)}`, a / 255];
 }
 
+// ---- Variables -----------------------------------------------------------------------------
+
+const typeOf = (value) => (readColor(value) ? 'color' : /^-?[\d.]+(px|deg|%)?$/.test(value) ? 'size' : 'text');
+const swatch = (value) => {
+  const c = resolve(value, variables(text));
+  if (!readColor(c)) return null;
+  const s = el('span', { className: 'swatch' });
+  s.style.background = c;
+  return s;
+};
+
+function showVariables(on) {
+  $('vars').hidden = !on;
+  $('look').hidden = on;
+  $('vars-open').ariaCurrent = String(on);
+  if (on) document.querySelectorAll('.kind[data-sel]').forEach((b) => (b.ariaCurrent = 'false'));
+  drawVariables();
+}
+$('vars-open').onclick = () => showVariables(true);
+
+function freeName(type) {
+  const base = { color: 'colore', size: 'misura', text: 'testo' }[type];
+  const all = variables(text);
+  let n = 1;
+  while (`--${base}-${n}` in all) n++;
+  return `--${base}-${n}`;
+}
+for (const b of document.querySelectorAll('[data-new]')) {
+  b.onclick = () => {
+    const name = freeName(b.dataset.new);
+    replaceText(setVariable(text, name, { color: '#3B6CF0', size: '10px', text: 'Segoe UI' }[b.dataset.new]), true, true);
+    const input = $('var-list').querySelector(`[data-name="${name}"] .name`);
+    input?.focus();
+    input?.select();
+  };
+}
+
+let drawnVariables = null;
+let syncVariables = [];
+function drawVariables() {
+  const all = variables(text);
+  const names = Object.keys(all);
+  $('vars-open').lastElementChild.textContent = names.length || '';
+  drawChips(all);
+  if ($('vars').hidden) return void (drawnVariables = null);
+  // Rows stay while only values change, so typing isn't interrupted.
+  const shape = names.map((n) => n + typeOf(resolve(all[n], all))).join();
+  if (shape !== drawnVariables) {
+    drawnVariables = shape;
+    syncVariables = [];
+    $('var-list').replaceChildren(...names.map((name) => variableRow(name, resolve(all[name], all))));
+  }
+  syncVariables.forEach((f) => f(all));
+}
+
+function variableRow(name, first) {
+  const type = typeOf(first);
+  const box = el('div', { className: 'in' });
+  const write = (value) => replaceText(setVariable(text, name, value));
+  let show;
+  if (type === 'color') {
+    const c = colorInput(box, '', name, write);
+    show = (v) => c(readColor(v) ?? ['#808080', 1]);
+  } else if (type === 'size') {
+    const unit = first.match(/[a-z%]*$/)[0];
+    const s = number(box, { label: name, min: -Infinity, step: unit ? 1 : 0.05, unit }, (v) => write(v + unit));
+    show = (v) => s(parseFloat(v));
+  } else {
+    const input = el('input', { ariaLabel: `Valore di ${name}`, spellcheck: false, oninput: () => input.value.trim() && write(input.value.trim()) });
+    box.append(input);
+    show = (v) => document.activeElement !== input && (input.value = v);
+  }
+  const label = el('input', { className: 'name', value: name, ariaLabel: 'Nome', spellcheck: false, autocomplete: 'off' });
+  label.onchange = () => {
+    const next = `--${label.value.trim().replace(/^-+/, '').toLowerCase().replace(/[^\p{L}\d_-]+/gu, '-')}`;
+    if (next === '--' || next === name) return void (label.value = name);
+    if (next in variables(text)) {
+      label.value = name;
+      return toast(`${next} esiste già`);
+    }
+    replaceText(renameVariable(text, name, next), true, true);
+  };
+  label.onkeydown = (e) => e.key === 'Enter' && label.blur();
+  const uses = el('small');
+  const remove = el('button', { className: 'link', textContent: 'Elimina', ariaLabel: `Elimina ${name}`, onclick() {
+    const n = countUses(text, name);
+    replaceText(removeVariable(text, name), true, true);
+    toast(n ? `${name} eliminata: dove era usata resta il suo valore` : `${name} eliminata`);
+  } });
+  syncVariables.push((all) => {
+    show(resolve(all[name], all));
+    const n = countUses(text, name);
+    uses.textContent = n === 1 ? 'usata 1 volta' : n ? `usata ${n} volte` : 'non usata';
+  });
+  const li = el('li', {}, label, box, uses, remove);
+  li.dataset.name = name;
+  return li;
+}
+
+/** What a field's name opens: variables to use, making one, removing the value. */
+function openMenu(f, field, label) {
+  const all = variables(text);
+  const type = { color: 'color', range: 'size', text: 'text' }[f.kind];
+  const raw = values(text, selector())[f.name];
+  const now = resolve(raw, all);
+  const pick = (act) => () => {
+    $('var-menu').hidePopover();
+    act();
+  };
+  const item = (name, act, ...before) => el('button', { onclick: pick(act) }, ...before, name);
+  const edit = (next) => () => replaceText(next(), true, true);
+  const fits = type ? Object.keys(all).filter((n) => typeOf(resolve(all[n], all)) === type) : [];
+  const items = fits.map((n) => {
+    const b = item(n, edit(() => set(text, selector(), f.name, `var(${n})`)), swatch(all[n]));
+    b.append(el('small', { textContent: all[n] }));
+    return b;
+  });
+  if (type && now && !raw.startsWith('var(')) {
+    items.push(item('Crea una variabile da questo valore', edit(() => {
+      const name = freeName(type);
+      return set(setVariable(text, name, now), selector(), f.name, `var(${name})`);
+    })));
+  }
+  if (type && !fits.length && !now) items.push(item('Crea la prima variabile', () => showVariables(true)));
+  if (field.classList.contains('set')) items.push(item('Togli', () => field.clear()));
+  if (!items.length) items.push(el('p', { textContent: 'Scrivi un valore qui accanto' }));
+  const menu = $('var-menu');
+  menu.replaceChildren(...items);
+  menu.showPopover();
+  const at = label.getBoundingClientRect();
+  menu.style.left = `${Math.min(at.left - 6, innerWidth - menu.offsetWidth - 8)}px`;
+  menu.style.top = `${Math.min(at.bottom + 4, innerHeight - menu.offsetHeight - 8)}px`;
+}
+
+function tagVariable(row, label, raw, type) {
+  const name = ['color', 'range', 'text'].includes(type) ? raw?.match(/^var\(\s*(--[^\s,)]+)/)?.[1] : null;
+  label.querySelector('small')?.remove();
+  if (name) label.append(el('small', { textContent: name }));
+  row.classList.toggle('uses', !!name);
+}
+
+// In the code: a strip to click, and suggestions while typing.
+
+function drawChips(all) {
+  const names = Object.keys(all);
+  const make = el('button', { title: 'Seleziona un valore nel CSS e premi qui per farne una variabile', onclick: extract, textContent: '+ Variabile' });
+  $('chips').replaceChildren(...names.map((n) => el('button', { title: `Inserisci var(${n}), ora ${all[n]}`, onclick: () => insert($('css').selectionStart, $('css').selectionEnd, n) }, swatch(all[n]), n)), make);
+}
+// Clicking must not take the caret away from the code.
+$('chips').onpointerdown = $('suggest').onpointerdown = (e) => e.preventDefault();
+
+function insert(from, to, name) {
+  const css = $('css');
+  css.focus();
+  css.setRangeText(`var(${name})`, from, to, 'end');
+  $('suggest').hidden = true;
+  replaceText(css.value, true, true);
+}
+
+function extract() {
+  const { selectionStart: from, selectionEnd: to } = $('css');
+  const value = text.slice(from, to).replace(/;$/, '').trim();
+  if (!value) return showVariables(true);
+  if (/[{}:;]/.test(value)) return toast('Seleziona solo un valore, per esempio #3B6CF0');
+  const at = text.indexOf(value, from);
+  const name = freeName(typeOf(value));
+  replaceText(setVariable(`${text.slice(0, at)}var(${name})${text.slice(at + value.length)}`, name, value), true, true);
+  toast(`Creata ${name}`);
+}
+
+let found = null; // { from, to, names, at }
+function suggest(force = false) {
+  const css = $('css');
+  const caret = css.selectionStart;
+  const line = text.slice(text.lastIndexOf('\n', caret - 1) + 1, caret);
+  // Only where a value goes, not where a variable is being declared.
+  const m = line.match(/:.*?((?:var\(\s*)?(?:--)?[\p{L}\d_-]*)$/u);
+  const typed = m?.[1].replace(/^var\(\s*/, '') ?? '';
+  const asked = force || m?.[1].startsWith('var(') || typed.startsWith('--') || /^\p{L}{2,}/u.test(typed);
+  const all = variables(text);
+  const word = typed.replace(/^-+/, '').toLowerCase();
+  const names = m && asked ? Object.keys(all).filter((n) => n.toLowerCase().includes(word)) : [];
+  $('suggest').hidden = !names.length;
+  if (!names.length) return void (found = null);
+  found = { from: caret - m[1].length, to: caret + (text[caret] === ')' && m[1].startsWith('var(') ? 1 : 0), names, at: 0 };
+  $('suggest').replaceChildren(...names.map((n) => el('li', { role: 'option', onclick: () => insert(found.from, found.to, n) }, swatch(all[n]), n, el('small', { textContent: all[n] }))));
+  mark();
+  const ctx = (suggest.canvas ??= new OffscreenCanvas(1, 1).getContext('2d'));
+  ctx.font = getComputedStyle(css).font;
+  const row = text.slice(0, caret).split('\n').length;
+  const box = $('suggest');
+  const left = 16 + ctx.measureText(line.slice(0, line.length - m[1].length)).width - css.scrollLeft;
+  const below = 16 + row * 22 - css.scrollTop + 2;
+  box.style.left = `${Math.max(8, Math.min(left, css.clientWidth - box.offsetWidth - 8))}px`;
+  box.style.top = `${below + box.offsetHeight > css.clientHeight ? below - 26 - box.offsetHeight : below}px`;
+}
+function mark() {
+  [...$('suggest').children].forEach((li, i) => (li.ariaSelected = String(i === found.at)));
+  $('suggest').children[found.at].scrollIntoView({ block: 'nearest' });
+}
+$('css').addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.key === ' ') {
+    e.preventDefault();
+    return suggest(true);
+  }
+  if ($('suggest').hidden || !found) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    found.at = (found.at + (e.key === 'ArrowDown' ? 1 : found.names.length - 1)) % found.names.length;
+    mark();
+  } else if (e.key === 'Enter' || e.key === 'Tab') insert(found.from, found.to, found.names[found.at]);
+  else if (e.key === 'Escape') $('suggest').hidden = true;
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+});
+$('css').onblur = () => ($('suggest').hidden = true);
+
 // ---- XAML properties -----------------------------------------------------------------------
 
 function drawProps() {
@@ -659,7 +958,7 @@ $('cards').append(
       b.style.cssText = `--dot:${d};background:${t.look.app};border-radius:${t.look.r}px`;
       bar.append(b);
     }
-    return el('button', { onclick: () => useTheme(t.name, t.css) }, el('span', { className: 'mini' }, bar), t.name);
+    return el('button', { onclick: () => useTheme(t.name, t.css) }, t.name, el('span', { className: 'mini' }, bar));
   }),
 );
 

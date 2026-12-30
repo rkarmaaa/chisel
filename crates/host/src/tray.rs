@@ -1,0 +1,156 @@
+//! Chisel's icon beside the clock: pause, open the editor, quit. Its thread sleeps until clicked.
+
+use crate::bindings::*;
+use crate::startup;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use windows_core::{HSTRING, PCWSTR, w};
+
+pub enum Command {
+    Edit,
+    Pause,
+}
+
+const WM_ICON: u32 = 0x8000 + 1; // WM_APP + 1
+const WM_PAUSED: u32 = 0x8000 + 2;
+const WM_LBUTTONUP: u32 = 0x202;
+const WM_RBUTTONUP: u32 = 0x205;
+const EDIT: usize = 1;
+const PAUSE: usize = 2;
+const AUTOSTART: usize = 3;
+const QUIT: usize = 4;
+
+static WINDOW: AtomicIsize = AtomicIsize::new(0);
+static PAUSED: AtomicBool = AtomicBool::new(false);
+static ACT: OnceLock<Box<dyn Fn(Command) + Send + Sync>> = OnceLock::new();
+/// Explorer sends this to every window when it starts, because its icons are gone then.
+static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
+
+pub fn start(act: impl Fn(Command) + Send + Sync + 'static) {
+    _ = ACT.set(Box::new(act));
+    std::thread::spawn(|| unsafe {
+        let instance = GetModuleHandleW(PCWSTR::null());
+        let class = WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: instance.cast(), lpszClassName: w!("ChiselTray"), ..Default::default() };
+        RegisterClassW(&class);
+        _ = TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
+        let none = std::ptr::null_mut();
+        // Not a message-only window: those don't get broadcasts.
+        let hwnd = CreateWindowExW(0, w!("ChiselTray"), w!("Chisel"), 0, 0, 0, 0, 0, none, none.cast(), instance.cast(), none.cast());
+        WINDOW.store(hwnd as isize, Ordering::Release);
+        show(NIM_ADD, None);
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, std::ptr::null_mut(), 0, 0).as_bool() {
+            DispatchMessageW(&m);
+        }
+    });
+}
+
+/// Takes the icon away. Windows would otherwise leave it until the pointer passes over it.
+pub fn remove() {
+    show(NIM_DELETE, None);
+}
+
+/// Pauses from the inside, telling the person why.
+pub fn pause_because(why: &str) {
+    PAUSED.store(true, Ordering::Release);
+    show(NIM_MODIFY, Some(why));
+}
+
+pub fn is_paused() -> bool {
+    PAUSED.load(Ordering::Acquire)
+}
+
+/// Resumes when the style is changed in the editor.
+pub fn set_paused(on: bool) {
+    if PAUSED.swap(on, Ordering::AcqRel) != on {
+        unsafe { _ = PostMessageW(WINDOW.load(Ordering::Acquire) as HWND, WM_PAUSED, 0, 0) };
+    }
+}
+
+fn copy(text: &str, to: &mut [u16]) {
+    let last = to.len() - 1;
+    for (t, c) in to[..last].iter_mut().zip(text.encode_utf16()) {
+        *t = c;
+    }
+}
+
+fn show(action: i32, balloon: Option<&str>) {
+    let hwnd = WINDOW.load(Ordering::Acquire) as HWND;
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        let icon = LoadIconW(GetModuleHandleW(PCWSTR::null()).cast(), PCWSTR(1 as _));
+        let mut d = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            uFlags: (NIF_MESSAGE | NIF_ICON | NIF_TIP) as u32,
+            uCallbackMessage: WM_ICON,
+            hIcon: icon,
+            ..Default::default()
+        };
+        copy(if is_paused() { "Chisel, in pausa" } else { "Chisel" }, &mut d.szTip);
+        if let Some(text) = balloon {
+            d.uFlags |= NIF_INFO as u32;
+            copy("Chisel è in pausa", &mut d.szInfoTitle);
+            copy(text, &mut d.szInfo);
+        }
+        _ = Shell_NotifyIconW(action as u32, &mut d);
+    }
+}
+
+fn act(c: Command) {
+    if let Some(f) = ACT.get() {
+        f(c);
+    }
+}
+
+unsafe fn menu(hwnd: HWND) {
+    unsafe {
+        let menu = CreatePopupMenu();
+        let item = |id: usize, text: &str, checked: bool| {
+            let text = HSTRING::from(text);
+            _ = AppendMenuW(menu, (if checked { MF_CHECKED } else { MF_STRING }) as u32, id, PCWSTR(text.as_ptr()));
+        };
+        let line = || _ = AppendMenuW(menu, MF_SEPARATOR as u32, 0, PCWSTR::null());
+        item(EDIT, "Apri l'editor", false);
+        line();
+        item(PAUSE, "Stile attivo", !is_paused());
+        item(AUTOSTART, "Avvia con Windows", startup::is_on());
+        line();
+        item(QUIT, "Esci e ripristina la barra", false);
+        let mut at = POINT::default();
+        _ = GetCursorPos(&mut at);
+        // Without this the menu stays open when the person clicks elsewhere.
+        _ = SetForegroundWindow(hwnd);
+        let chosen = TrackPopupMenu(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN) as u32, at.x, at.y, 0, hwnd, std::ptr::null());
+        _ = DestroyMenu(menu);
+        match chosen.0 as usize {
+            EDIT => act(Command::Edit),
+            PAUSE => {
+                let on = !is_paused();
+                PAUSED.store(on, Ordering::Release);
+                show(NIM_MODIFY, None);
+                act(Command::Pause);
+            }
+            AUTOSTART => _ = startup::set(!startup::is_on()),
+            QUIT => startup::quit(),
+            _ => {}
+        }
+    }
+}
+
+unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match message {
+        WM_ICON => match l as u32 {
+            WM_LBUTTONUP => act(Command::Edit),
+            WM_RBUTTONUP => unsafe { menu(hwnd) },
+            _ => {}
+        },
+        WM_PAUSED => show(NIM_MODIFY, None),
+        m if Some(&m) == TASKBAR_CREATED.get() => show(NIM_ADD, None),
+        _ => return unsafe { DefWindowProcW(hwnd, message, w, l) },
+    }
+    0
+}

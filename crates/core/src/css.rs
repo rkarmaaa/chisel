@@ -1,5 +1,5 @@
 //! A small CSS dialect: comments, variables, type/#name/[attribute] selectors,
-//! descendant and child combinators, `:nth-child(n)`.
+//! descendant and child combinators, `:nth-child(n)`, states such as `:active`.
 //!
 //! Element types are XAML class names without their namespace, `#name` is `x:Name`.
 
@@ -42,6 +42,7 @@ pub struct Compound {
     pub name: Option<String>,
     pub attrs: Vec<Attr>,
     pub nth: Option<usize>,
+    pub states: Vec<State>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +61,52 @@ pub enum Op {
     Ends,
 }
 
+/// The states Windows puts its taskbar elements in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum State {
+    /// The app in front, or a tray button whose panel is open.
+    Active,
+    Hover,
+    Pressed,
+    /// The app has a window open.
+    Running,
+    Closed,
+    Attention,
+    Error,
+    Paused,
+    Completed,
+}
+
+impl State {
+    pub const ALL: [(&str, Self); 9] = [
+        ("active", Self::Active),
+        ("hover", Self::Hover),
+        ("pressed", Self::Pressed),
+        ("running", Self::Running),
+        ("closed", Self::Closed),
+        ("attention", Self::Attention),
+        ("error", Self::Error),
+        ("paused", Self::Paused),
+        ("completed", Self::Completed),
+    ];
+
+    /// Whether the name of a XAML visual state, like `ActivePointerOver`, means this state.
+    pub fn is_in(self, visual: &str) -> bool {
+        let v = visual.strip_prefix("WindowSharing").unwrap_or(visual);
+        match self {
+            Self::Active => v.starts_with("Active") || v.starts_with("Checked"),
+            Self::Hover => v.ends_with("PointerOver"),
+            Self::Pressed => v.ends_with("Pressed"),
+            Self::Running => v.ends_with("RunningIndicator") && !v.starts_with("No"),
+            Self::Closed => v == "NoRunningIndicator",
+            Self::Attention => v.contains("Attention") && !v.ends_with("Margin"),
+            Self::Error => v.starts_with("TaskError"),
+            Self::Paused => v.starts_with("TaskPaused"),
+            Self::Completed => v.starts_with("TaskCompleted"),
+        }
+    }
+}
+
 /// What a selector needs to know about an element.
 pub trait Element: Sized {
     fn ty(&self) -> &str;
@@ -68,6 +115,7 @@ pub trait Element: Sized {
     /// One-based position among its siblings.
     fn index(&self) -> usize;
     fn attr(&self, name: &str) -> Option<String>;
+    fn state(&self, state: State) -> bool;
 }
 
 /// `Taskbar.TaskListButton` → `TaskListButton`
@@ -80,6 +128,7 @@ impl Compound {
         self.ty.as_ref().is_none_or(|t| t == short_type(e.ty()))
             && self.name.as_ref().is_none_or(|n| n == e.name())
             && self.nth.is_none_or(|n| n == e.index())
+            && self.states.iter().all(|s| e.state(*s))
             && self.attrs.iter().all(|a| {
                 e.attr(&a.name).is_some_and(|v| {
                     let (v, w) = (v.to_lowercase(), a.value.to_lowercase());
@@ -98,7 +147,7 @@ impl Compound {
 impl Selector {
     pub fn specificity(&self) -> (usize, usize, usize) {
         self.0.iter().fold((0, 0, 0), |(a, b, c), (_, x)| {
-            (a + x.name.is_some() as usize, b + x.attrs.len() + x.nth.is_some() as usize, c + x.ty.is_some() as usize)
+            (a + x.name.is_some() as usize, b + x.attrs.len() + x.states.len() + x.nth.is_some() as usize, c + x.ty.is_some() as usize)
         })
     }
 
@@ -123,6 +172,10 @@ impl Selector {
 }
 
 impl Sheet {
+    pub fn uses_states(&self) -> bool {
+        self.rules.iter().flat_map(|r| &r.selectors).flat_map(|s| &s.0).any(|(_, c)| !c.states.is_empty())
+    }
+
     /// The winning declarations for an element, in source order.
     pub fn cascade<'a, E: Element>(&'a self, e: &E) -> Vec<&'a Decl> {
         let mut hits: Vec<_> = self
@@ -371,6 +424,14 @@ fn compound<'a>(mut rest: &'a str, whole: &str) -> Result<(Compound, &'a str), S
             let end = r.find(')').ok_or_else(|| format!("Manca “)” in “{whole}”"))?;
             c.nth = Some(r[..end].trim().parse().map_err(|_| "“:nth-child()” vuole un numero semplice".to_string())?);
             rest = &r[end + 1..];
+        } else if let Some(r) = rest.strip_prefix(':') {
+            let (name, r) = ident(r);
+            let Some((_, state)) = State::ALL.iter().find(|(n, _)| *n == name) else {
+                let all: Vec<_> = State::ALL.iter().map(|(n, _)| format!(":{n}")).collect();
+                return Err(format!("“:{name}” non esiste. Gli stati sono {}", all.join(" ")));
+            };
+            c.states.push(*state);
+            rest = r;
         } else {
             break;
         }
@@ -420,6 +481,9 @@ mod tests {
         fn parent(&self) -> Option<Self> {
             (self.0.len() > 1).then(|| E(self.0[..self.0.len() - 1].to_vec()))
         }
+        fn state(&self, state: State) -> bool {
+            self.0.last().unwrap().0.ends_with("Button") && state.is_in("ActivePointerOver")
+        }
         fn attr(&self, name: &str) -> Option<String> {
             (name == "title").then(|| "Firefox — 2 windows".into())
         }
@@ -436,12 +500,22 @@ mod tests {
     #[test]
     fn selectors() {
         for s in ["Image", "#Icon", "Image#Icon", "*", "TaskListButton Image", "Grid > Image", "TaskbarFrame Grid#IconPanel>#Icon",
-            "TaskListButton:nth-child(3) #Icon", "[title*=firefox]", "[title^='Fire']", "Foo, #Icon"] {
+            "TaskListButton:nth-child(3) #Icon", "[title*=firefox]", "[title^='Fire']", "Foo, #Icon", "TaskListButton:active:hover #Icon"] {
             assert!(hits(s), "{s}");
         }
-        for s in ["Grid", "TaskListButton > Image", "TaskListButton:nth-child(2) Image", "[title=Firefox]", "Image Image"] {
+        for s in ["Grid", "TaskListButton > Image", "TaskListButton:nth-child(2) Image", "[title=Firefox]", "Image Image", "TaskListButton:pressed Image"] {
             assert!(!hits(s), "{s}");
         }
+    }
+
+    #[test]
+    fn states() {
+        let is = |s: State, v: &str| s.is_in(v);
+        assert!(is(State::Active, "ActiveNormal") && is(State::Active, "WindowSharingActive") && is(State::Active, "CheckedPointerOver"));
+        assert!(!is(State::Active, "InactiveNormal") && !is(State::Active, "Unchecked"));
+        assert!(is(State::Running, "InactiveRunningIndicator") && !is(State::Running, "NoRunningIndicator"));
+        assert!(!is(State::Attention, "RequestingAttentionMultiWindowMargin"));
+        assert!(parse("A:foo { b: c }").errors[0].message.contains(":active"));
     }
 
     #[test]
@@ -484,7 +558,7 @@ mod tests {
             parse(&whole[i..]);
         }
         assert!(!parse("Grid { width 3 }").errors.is_empty());
-        assert!(!parse("Grid:hover { width: 3 }").errors.is_empty());
+        assert!(!parse("Grid:focus { width: 3 }").errors.is_empty());
         assert!(!parse(":root{--a:var(--a)} G { x: var(--a) }").errors.is_empty());
     }
 }

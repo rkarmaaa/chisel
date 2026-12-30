@@ -11,8 +11,18 @@ const TAP: &[&str] = &[
     "IClassFactory",
     // XAML and composition
     "Windows.UI.Xaml.DependencyObject",
+    "Windows.UI.Xaml.IDependencyObject2",
     "Windows.UI.Xaml.UIElement",
     "Windows.UI.Xaml.Controls.TextBlock",
+    "Windows.UI.Xaml.Controls.Border",
+    "Windows.UI.Xaml.Controls.Grid",
+    "Windows.UI.Xaml.Controls.Panel",
+    "Windows.UI.Xaml.Controls.UIElementCollection",
+    "Windows.UI.Xaml.VisualStateManager",
+    "Windows.UI.Xaml.VisualStateGroup",
+    "Windows.UI.Xaml.VisualState",
+    "Windows.UI.Xaml.VisualStateChangedEventHandler",
+    "Windows.UI.Xaml.VisualStateChangedEventArgs",
     "Windows.UI.Xaml.Media.CompositeTransform",
     "Windows.UI.Xaml.FrameworkElement",
     "Windows.UI.Xaml.XamlRoot",
@@ -68,6 +78,11 @@ const HOST: &[&str] = &[
     "LoadLibraryExW", "GetProcAddress", "FindWindowW", "GetWindowThreadProcessId", "OpenProcess",
     "WaitForSingleObject", "CloseHandle", "CoInitializeEx", "ShellExecuteW", "CreateEventW", "SetEvent",
     "AttachConsole", "FreeConsole", "MessageBoxW", "RegSetKeyValueW", "RegGetValueW", "RegDeleteKeyValueW",
+    "Shell_NotifyIconW", "NIM_ADD", "NIM_MODIFY", "NIM_DELETE", "NIF_MESSAGE", "NIF_ICON", "NIF_TIP", "NIF_INFO",
+    "GetModuleHandleW", "RegisterClassW", "RegisterWindowMessageW", "CreateWindowExW", "DefWindowProcW", "PostMessageW",
+    "GetMessageW", "DispatchMessageW", "LoadIconW", "GetCursorPos", "SetForegroundWindow",
+    "CreatePopupMenu", "AppendMenuW", "TrackPopupMenu", "DestroyMenu", "MF_STRING", "MF_CHECKED", "MF_SEPARATOR",
+    "TPM_RETURNCMD", "TPM_RIGHTBUTTON", "TPM_BOTTOMALIGN",
 ];
 
 fn main() {

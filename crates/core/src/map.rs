@@ -212,6 +212,24 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
     (out, errors)
 }
 
+/// Windows animates the color of the dots under running apps, which covers ours. A stroke that
+/// fills the dot looks the same and stays.
+pub fn hold_indicator(props: &mut Vec<Prop>) {
+    if let Some(fill) = props.iter().find(|p| p.name == "Fill").cloned()
+        && !props.iter().any(|p| p.name.starts_with("Stroke"))
+    {
+        let size = |name: &str, default| {
+            let p = props.iter().find(|p| p.name == name);
+            p.and_then(|p| if let Value::Text { text, .. } = &p.value { text.parse::<f32>().ok() } else { None }).unwrap_or(default)
+        };
+        // Half the shorter side covers all of it; much more would draw outside.
+        let thickness = size("Height", 3.0).min(size("Width", 6.0)) * 0.55;
+        let thickness = Value::Text { ty: None, text: thickness.to_string() };
+        props.push(Prop { name: "Stroke".into(), ..fill.clone() });
+        props.push(Prop { name: "StrokeThickness".into(), value: thickness, line: fill.line });
+    }
+}
+
 fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
@@ -447,6 +465,15 @@ mod tests {
         assert_eq!(texts("background: red", shape), [t("Fill", "#FFFF0000")]);
         assert_eq!(texts("border: 2px solid rgb(0, 0, 0)", shape), [t("StrokeThickness", "2"), t("Stroke", "#FF000000")]);
         assert_eq!(texts("border: 2px solid rgb(0, 0, 0)", "Grid"), [t("BorderThickness", "2"), t("BorderBrush", "#FF000000")]);
+    }
+
+    #[test]
+    fn indicators_hold_their_color() {
+        let (mut p, _) = one("width: 20px; height: 5px; background: red", "Rectangle");
+        hold_indicator(&mut p);
+        let names: Vec<_> = p.iter().map(|p| &*p.name).collect();
+        assert_eq!(names, ["Width", "Height", "Fill", "Stroke", "StrokeThickness"]);
+        assert_eq!(p[4].value, Value::Text { ty: None, text: "2.75".into() });
     }
 
     #[test]

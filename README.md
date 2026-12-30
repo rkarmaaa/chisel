@@ -35,6 +35,9 @@ che non ha finestre né server.
 | `chisel stop` | chiude Chisel e ripristina la barra |
 | `chisel autostart on` / `off` | avvio insieme a Windows; è anche nelle impostazioni dell'editor |
 
+Accanto all'orologio c'è l'icona di Chisel: un clic apre l'editor, il tasto destro sospende lo stile o esce.
+Se la barra si riavvia due volte di fila subito dopo aver ricevuto lo stile, Chisel si sospende da solo.
+
 Lo stile sta in `%USERPROFILE%\.chisel\style.css`. `dev` e `run` accettano un altro file come argomento.
 Puoi modificarlo anche dal tuo editor di testo: con l'editor di Chisel aperto, la barra si aggiorna quando salvi.
 
@@ -54,6 +57,18 @@ Le immagini del tuo PC non vengono incluse nel tema.
 | `#BackgroundFill` | nome dell'elemento |
 | `[title*="Chrome"]` | nome accessibile; valgono anche `=`, `^=`, `$=` |
 | `A B`, `A > B`, `A, B`, `:nth-child(2)` | come in CSS |
+| `TaskListButton:active` | solo in uno stato; vedi sotto |
+
+### Stati
+
+`:active` (app in primo piano, o pulsante con il pannello aperto), `:hover`, `:pressed`, `:running`, `:closed`,
+`:attention`, `:error`, `:paused`, `:completed`. Valgono anche per le parti di un pulsante: `#RunningIndicator:active`.
+
+```css
+TaskListButton { background: none; }
+TaskListButton:active { background: #3b6cf0; }
+TaskListButton:closed #Icon { opacity: .5; }
+```
 
 ## Proprietà
 
@@ -68,11 +83,11 @@ Le immagini del tuo PC non vengono incluse nel tema.
 Sfondo, bordo e angoli scritti su un pulsante valgono anche quando è attivo o sotto il puntatore.
 Le proprietà del testo si ereditano: `SystemTrayFrame { color: white; }` colora tutta l'area di notifica.
 
-Le variabili si dichiarano in `:root { --nome: valore }` e si usano con `var(--nome)`.
+Le variabili si dichiarano in `:root { --nome: valore }` e si usano con `var(--nome)`. L'editor le raccoglie in
+“Variabili globali” e le suggerisce mentre scrivi `--` in un valore.
 
 ## Limiti noti
 
-- Il puntino sotto l'app attiva mantiene il colore principale di Windows: `background` vale per le altre app.
 - I simboli di rete, volume e simili sono caratteri di un font speciale, quindi `font-family` li lascia com'erano.
 - `backdrop-filter` sfoca ciò che sta dietro alla barra: su un singolo pulsante, sopra uno sfondo uniforme, non si nota.
 - L'altezza complessiva della barra resta quella di Windows.

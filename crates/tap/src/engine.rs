@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::mem::ManuallyDrop;
 use std::rc::Rc;
-use windows_core::{BSTR, HRESULT, IInspectable, Interface, implement};
+use windows_core::{BSTR, EventRevoker, HRESULT, IInspectable, Interface, implement};
 
 type Handle = InstanceHandle;
 
@@ -20,6 +20,7 @@ const IS_NULL: i64 = 0x20;
 const SOURCE_DEFAULT: i32 = 1;
 const SOURCE_BUILT_IN_STYLE: i32 = 2;
 const SOURCE_STYLE: i32 = 3;
+const SOURCE_ANIMATION: i32 = 12;
 
 fn text(s: &BSTR) -> String {
     String::from_utf16_lossy(s)
@@ -112,6 +113,18 @@ struct Node {
     applied: HashMap<String, Applied>,
 }
 
+/// The visual states of a button or tray icon, followed while the style sheet asks for them.
+struct Watch {
+    current: Vec<String>,
+    _events: Vec<EventRevoker>,
+}
+
+/// A box of our own beneath the one Windows animates.
+struct Plate {
+    panel: Panel,
+    border: UIElement,
+}
+
 struct Applied {
     value: Value,
     original: Original,
@@ -122,6 +135,8 @@ enum Original {
     /// Nothing was set on the element itself, so clearing brings the old value back.
     Unset,
     Object(IInspectable),
+    /// A plain value, as its type and text.
+    Text(String, String),
     Null,
     Transform(Option<Transform>, Point),
 }
@@ -132,8 +147,15 @@ struct Kind {
     ty: String,
 }
 
-/// Where each property's current value comes from, and whether it is null.
-type Sources = HashMap<u32, (i32, bool)>;
+/// Each property's value without the animations running on top of it.
+type Sources = HashMap<u32, Base>;
+
+struct Base {
+    source: i32,
+    bits: i64,
+    text: String,
+    animated: bool,
+}
 
 pub struct State {
     pub diag: IXamlDiagnostics,
@@ -146,6 +168,12 @@ pub struct State {
     brushes: Vec<(map::Paint, Handle, IInspectable)>,
     pub picker: Picker,
     waking: Vec<(Handle, f64)>,
+    /// By control.
+    watches: HashMap<Handle, Watch>,
+    /// Running dots whose width is ours, with the callback that notices Windows changing it.
+    widths: HashMap<Handle, (FrameworkElement, i64)>,
+    /// By the box they lie beneath.
+    plates: HashMap<Handle, Plate>,
     dirty: HashSet<Handle>,
     settling: bool,
     /// Problems found while applying, by line.
@@ -153,7 +181,16 @@ pub struct State {
 }
 
 /// An element as the selectors see it.
-struct View<'a>(&'a State, Handle);
+struct View<'a>(&'a State, Handle, States);
+
+#[derive(Clone, Copy, PartialEq)]
+enum States {
+    Current,
+    /// As if no element were in any state.
+    None,
+    /// As if every element were in all of them.
+    All,
+}
 
 impl css::Element for View<'_> {
     fn ty(&self) -> &str {
@@ -164,7 +201,7 @@ impl css::Element for View<'_> {
     }
     fn parent(&self) -> Option<Self> {
         let p = self.0.nodes.get(&self.1)?.parent;
-        self.0.nodes.contains_key(&p).then_some(View(self.0, p))
+        self.0.nodes.contains_key(&p).then_some(View(self.0, p, self.2))
     }
     fn index(&self) -> usize {
         let parent = self.0.nodes.get(&self.1).and_then(|n| self.0.nodes.get(&n.parent));
@@ -174,6 +211,17 @@ impl css::Element for View<'_> {
         match name {
             "title" => self.0.title(self.1),
             _ => self.0.property_text(self.1, name),
+        }
+    }
+    /// Parts of a button are in the state their button is in.
+    fn state(&self, state: css::State) -> bool {
+        match self.2 {
+            States::None => false,
+            States::All => true,
+            States::Current => {
+                let control = std::iter::once(self.1).chain(self.0.ancestors(self.1)).find_map(|h| self.0.watches.get(&h));
+                control.is_some_and(|w| w.current.iter().any(|v| state.is_in(v)))
+            }
         }
     }
 }
@@ -190,6 +238,9 @@ impl State {
             brushes: vec![],
             picker: Picker::default(),
             waking: vec![],
+            watches: HashMap::new(),
+            plates: HashMap::new(),
+            widths: HashMap::new(),
             dirty: HashSet::new(),
             settling: false,
             problems: BTreeSet::new(),
@@ -243,6 +294,9 @@ impl State {
             self.restore(handle, &name);
         }
         self.dirty.remove(&handle);
+        self.watches.remove(&handle);
+        self.plates.remove(&handle);
+        self.release_width(handle);
         if let Some(n) = self.nodes.remove(&handle) {
             for c in n.children {
                 if self.nodes.get(&c).is_some_and(|c| c.parent == handle) {
@@ -257,6 +311,7 @@ impl State {
         let dirty = std::mem::take(&mut self.dirty);
         if !self.sheet.rules.is_empty() {
             let mut done = HashSet::new();
+            self.watch(dirty.iter().copied().collect());
             for h in dirty {
                 self.style_subtree(h, &mut done);
             }
@@ -362,16 +417,21 @@ impl State {
         self.sheet = css::parse(text);
         self.brushes.clear();
         self.problems = self.sheet.errors.iter().map(|e| (e.line, e.message.clone())).collect();
+        if !self.sheet.uses_states() {
+            self.watches.clear();
+        }
         let all: Vec<_> = self.nodes.keys().copied().collect();
+        self.watch(all.clone());
         for h in all {
             self.style(h);
         }
+        self.drop_plates();
         let hits: Vec<_> = self
             .sheet
             .rules
             .iter()
             .map(|r| {
-                let n = self.nodes.keys().filter(|h| r.selectors.iter().any(|s| s.matches(&View(self, **h)))).count();
+                let n = self.nodes.keys().filter(|h| r.selectors.iter().any(|s| s.matches(&View(self, **h, States::All)))).count();
                 json!({ "line": r.line, "n": n })
             })
             .collect();
@@ -384,9 +444,53 @@ impl State {
         self.stop_picking();
         self.sheet = Sheet::default();
         self.brushes.clear();
+        self.watches.clear();
         let all: Vec<_> = self.nodes.keys().copied().collect();
         for h in all {
             self.style(h);
+        }
+        self.drop_plates();
+    }
+
+    // ---- States -----------------------------------------------------------------------
+
+    /// Follows the visual states of the controls these elements belong to.
+    fn watch(&mut self, elements: Vec<Handle>) {
+        if !self.sheet.uses_states() {
+            return;
+        }
+        for h in elements {
+            // A control keeps its states on the root of its template.
+            let Some(control) = self.nodes.get(&h).map(|n| n.parent) else { continue };
+            if self.watches.contains_key(&control) || !self.nodes.get(&control).is_some_and(|n| is_button(&n.ty)) {
+                continue;
+            }
+            let Some(root) = self.element::<FrameworkElement>(h) else { continue };
+            let Ok(groups) = VisualStateManager::GetVisualStateGroups(&root) else { continue };
+            let mut watch = Watch { current: vec![], _events: vec![] };
+            for i in 0..groups.Size().unwrap_or(0) {
+                let Ok(group) = groups.GetAt(i) else { continue };
+                let index = watch.current.len();
+                watch.current.push(group.CurrentState().and_then(|s| s.Name()).map(|n| n.to_string()).unwrap_or_default());
+                let event = group.CurrentStateChanging(move |_, e| {
+                    let name = e.as_ref().and_then(|e| e.NewState().ok()?.Name().ok()).map(|n| n.to_string()).unwrap_or_default();
+                    ui::post(move |s| s.state_changed(control, index, name));
+                });
+                watch._events.extend(event);
+            }
+            if !watch.current.is_empty() {
+                self.watches.insert(control, watch);
+            }
+        }
+    }
+
+    fn state_changed(&mut self, control: Handle, group: usize, name: String) {
+        let Some(current) = self.watches.get_mut(&control).and_then(|w| w.current.get_mut(group)) else { return };
+        let means = |name: &str| css::State::ALL.map(|(_, s)| s.is_in(name));
+        let same = means(current) == means(&name);
+        *current = name;
+        if !same {
+            self.style_subtree(control, &mut HashSet::new());
         }
     }
 
@@ -422,6 +526,53 @@ impl State {
         })
     }
 
+    /// Puts a box beneath one that has none, so that what is drawn on it shows in every state.
+    fn add_plate(&mut self, surface: Handle) -> Option<()> {
+        let box_: FrameworkElement = self.element(surface)?;
+        let panel: Panel = self.element(self.nodes.get(&surface)?.parent)?;
+        let mut at = 0;
+        let children = panel.Children().ok()?;
+        children.IndexOf(&box_.cast::<UIElement>().ok()?, &mut at).ok()?.then_some(())?;
+        let border: FrameworkElement = Border::new().ok()?.cast().ok()?;
+        _ = border.SetMargin(box_.Margin().ok()?);
+        _ = border.SetHorizontalAlignment(box_.HorizontalAlignment().ok()?);
+        _ = border.SetVerticalAlignment(box_.VerticalAlignment().ok()?);
+        _ = border.SetWidth(box_.Width().ok()?);
+        _ = border.SetHeight(box_.Height().ok()?);
+        _ = Grid::SetRow(&border, Grid::GetRow(&box_).ok()?);
+        _ = Grid::SetColumn(&border, Grid::GetColumn(&box_).ok()?);
+        _ = Grid::SetRowSpan(&border, Grid::GetRowSpan(&box_).ok()?);
+        _ = Grid::SetColumnSpan(&border, Grid::GetColumnSpan(&box_).ok()?);
+        let border: UIElement = border.cast().ok()?;
+        _ = border.SetIsHitTestVisible(false);
+        children.InsertAt(at, &border).ok()?;
+        self.plates.insert(surface, Plate { panel, border });
+        // XAML has reported the new element by now.
+        self.drain();
+        Some(())
+    }
+
+    /// Removes the boxes nothing is drawn on any more.
+    fn drop_plates(&mut self) {
+        let unused: Vec<_> = self.plates.keys().copied().filter(|s| !self.wants_plate(*s)).collect();
+        for p in unused.iter().filter_map(|s| self.plates.remove(s)) {
+            let mut at = 0;
+            if let Ok(children) = p.panel.Children()
+                && children.IndexOf(&p.border, &mut at).unwrap_or(false)
+            {
+                _ = children.RemoveAt(at);
+            }
+        }
+    }
+
+    /// Whether any state of its button has a box of its own.
+    fn wants_plate(&self, surface: Handle) -> bool {
+        let button = self.ancestors(surface).find(|a| self.nodes.get(a).is_some_and(|n| is_button(&n.ty)));
+        [Some(surface), button].into_iter().flatten().any(|h| {
+            self.sheet.cascade(&View(self, h, States::All)).iter().any(|d| map::is_box(&d.name))
+        })
+    }
+
     fn ancestors(&self, h: Handle) -> impl Iterator<Item = Handle> {
         std::iter::successors(self.nodes.get(&h).map(|n| n.parent), |p| self.nodes.get(p).map(|n| n.parent))
             .take_while(|p| self.nodes.contains_key(p))
@@ -431,8 +582,9 @@ impl State {
     /// draw for their button, and text inherits.
     fn declarations(&self, h: Handle) -> Vec<Decl> {
         let Some(node) = self.nodes.get(&h) else { return vec![] };
-        let of = |h: Handle| self.sheet.cascade(&View(self, h));
+        let of = |h: Handle| self.sheet.cascade(&View(self, h, States::Current));
         let mut parts: Vec<&Decl> = vec![];
+        let mut hidden = None;
         let own = of(h);
 
         if short_type(&node.ty) == "TextBlock" {
@@ -455,6 +607,15 @@ impl State {
                 }
                 (Some(b), Some(s)) if s == h => {
                     let plate = self.plate(h).is_some();
+                    // Windows lights this box up. That must not cover a background made for the
+                    // current state, nor show where none is wanted.
+                    let background = |states| {
+                        [b, s].map(|h| self.sheet.cascade(&View(self, h, states))).into_iter().flatten().rfind(|d| d.name.starts_with("background"))
+                    };
+                    let now = background(States::Current);
+                    if plate && now.is_some_and(|d| matches!(&*d.value, "none" | "transparent") || Some(d) != background(States::None)) {
+                        hidden = Some(Decl { name: "opacity".into(), value: "0".into(), line: now.map_or(0, |d| d.line) });
+                    }
                     parts.extend(boxes(b).chain(own).filter(|d| !plate || !map::is_box(&d.name) || d.name == "border-radius"));
                 }
                 (Some(b), Some(s)) if self.plate(s) == Some(h) => parts.extend(boxes(b).chain(boxes(s)).chain(own)),
@@ -463,7 +624,7 @@ impl State {
             parts.retain(|d| !map::is_inherited(&d.name));
         }
 
-        let mut out: Vec<Decl> = vec![];
+        let mut out: Vec<Decl> = hidden.into_iter().collect();
         for d in parts {
             out.retain(|o| o.name != d.name);
             out.push(d.clone());
@@ -473,11 +634,18 @@ impl State {
 
     fn style(&mut self, h: Handle) {
         let Some(node) = self.nodes.get(&h) else { return };
+        if matches!(&*node.name, "BackgroundElement" | "BackgroundBorder") && self.plate(h).is_none() && self.wants_plate(h) {
+            _ = self.add_plate(h);
+        }
+        let Some(node) = self.nodes.get(&h) else { return };
         let decls = self.declarations(h);
         if decls.is_empty() && node.applied.is_empty() {
             return;
         }
-        let (props, errors) = map::map(&decls.iter().collect::<Vec<_>>(), &node.ty);
+        let (mut props, errors) = map::map(&decls.iter().collect::<Vec<_>>(), &node.ty);
+        if &*node.name == "RunningIndicator" {
+            map::hold_indicator(&mut props);
+        }
         let stale: Vec<_> = node.applied.keys().filter(|k| !props.iter().any(|p| p.name == **k)).cloned().collect();
         self.problems.extend(errors.into_iter().map(|e| (e.line, e.message)));
         for name in stale {
@@ -491,6 +659,47 @@ impl State {
             if let Err(message) = self.apply(h, &p, &mut sources) {
                 self.problems.insert((p.line, message));
             }
+        }
+        if self.nodes.get(&h).is_some_and(|n| &*n.name == "RunningIndicator" && n.applied.contains_key("Width")) {
+            self.hold_width(h);
+        }
+    }
+
+    /// Windows sets the width of a running dot anew whenever its app comes to the front or leaves.
+    fn hold_width(&mut self, h: Handle) {
+        if self.widths.contains_key(&h) {
+            return;
+        }
+        let Some(e) = self.element::<FrameworkElement>(h) else { return };
+        let changed = DependencyPropertyChangedCallback::new(move |_, _| {
+            ui::post(move |s| s.retake_width(h));
+        });
+        let token = FrameworkElement::WidthProperty()
+            .and_then(|p| e.cast::<IDependencyObject2>()?.RegisterPropertyChangedCallback(&p, &changed));
+        if let Ok(token) = token {
+            self.widths.insert(h, (e, token));
+        }
+    }
+
+    fn release_width(&mut self, h: Handle) {
+        if let Some((e, token)) = self.widths.remove(&h)
+            && let (Ok(p), Ok(e)) = (FrameworkElement::WidthProperty(), e.cast::<IDependencyObject2>())
+        {
+            _ = e.UnregisterPropertyChangedCallback(&p, token);
+        }
+    }
+
+    fn retake_width(&mut self, h: Handle) {
+        let Some(kind) = self.kind(h, "Width") else { return };
+        let Some((e, _)) = self.widths.get(&h) else { return };
+        let Some(a) = self.nodes.get_mut(&h).and_then(|n| n.applied.get_mut("Width")) else { return };
+        let Value::Text { text, .. } = &a.value else { return };
+        if let (Ok(now), Ok(ours)) = (e.Width(), text.parse::<f64>())
+            && (now - ours).abs() > 0.01
+        {
+            // What Windows wants now is what must come back when the style goes.
+            a.original = Original::Text(kind.ty.clone(), now.to_string());
+            _ = e.SetWidth(ours);
         }
     }
 
@@ -553,11 +762,18 @@ impl State {
             }
             return;
         }
+        if name == "Width" {
+            self.release_width(h);
+        }
         let Some(index) = self.kind(h, name).map(|k| k.index) else { return };
         let hr = unsafe {
             match a.original {
                 Original::Object(old) => match self.diag.RegisterInstance(&old) {
                     Ok(old) => self.base.SetProperty(h, old, index),
+                    Err(e) => e.code(),
+                },
+                Original::Text(ty, value) => match self.base.CreateInstance(&BSTR::from(&*ty), &BSTR::from(value)) {
+                    Ok(value) => self.base.SetProperty(h, value, index),
                     Err(e) => e.code(),
                 },
                 Original::Null => self.base.SetProperty(h, 0, index),
@@ -634,27 +850,37 @@ impl State {
         let sources = sources.get_or_insert_with(|| {
             let mut all = Sources::new();
             self.chain(h, |p, source| {
-                if !p.Overridden.as_bool() {
-                    all.insert(p.Index, (source, p.MetadataBits & IS_NULL != 0));
+                // Hovered and active buttons are animated. What must come back later is the value
+                // underneath: keeping the animated one would leave the button lit for good.
+                if source < SOURCE_ANIMATION && all.get(&p.Index).is_none_or(|b| b.source < source) {
+                    let base = Base { source, bits: p.MetadataBits, text: text(&p.Value), animated: p.Overridden.as_bool() };
+                    all.insert(p.Index, base);
                 }
             });
             all
         });
-        let (source, null) = sources.get(&kind.index).copied().unwrap_or((SOURCE_DEFAULT, false));
+        let Some(base) = sources.get(&kind.index) else { return Original::Unset };
         // Clearing a property brings defaults and styles back by itself. Anything else, values
-        // set by a template included, would be lost, so the value is kept as an object.
-        if matches!(source, SOURCE_DEFAULT | SOURCE_BUILT_IN_STYLE | SOURCE_STYLE) {
+        // set by a template included, would be lost, so the value is kept.
+        if matches!(base.source, SOURCE_DEFAULT | SOURCE_BUILT_IN_STYLE | SOURCE_STYLE) {
             return Original::Unset;
         }
-        let mut value = 0;
-        let read = unsafe { self.props.GetProperty(h, kind.index, &mut value) };
-        if null || read.is_err() || value == 0 {
+        if base.bits & IS_NULL != 0 {
             return Original::Null;
         }
-        match unsafe { self.diag.GetIInspectableFromHandle(value) } {
-            Ok(v) => Original::Object(v),
-            Err(_) => Original::Null,
+        if !base.animated {
+            let mut value = 0;
+            let read = unsafe { self.props.GetProperty(h, kind.index, &mut value) };
+            if read.is_err() || value == 0 {
+                return Original::Null;
+            }
+            return unsafe { self.diag.GetIInspectableFromHandle(value) }.map_or(Original::Null, Original::Object);
         }
+        if base.bits & IS_HANDLE != 0 {
+            let object = base.text.parse().ok().and_then(|v| unsafe { self.diag.GetIInspectableFromHandle(v) }.ok());
+            return object.map_or(Original::Null, Original::Object);
+        }
+        Original::Text(kind.ty.clone(), base.text.clone())
     }
 
     fn property_text(&self, h: Handle, name: &str) -> Option<String> {

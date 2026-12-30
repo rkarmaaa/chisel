@@ -6,9 +6,11 @@ mod bindings;
 mod server;
 mod startup;
 mod tap;
+mod tray;
 
 use std::path::PathBuf;
-use std::sync::Arc;
+use chisel_core::pipe::Pipe;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_core::{HSTRING, PCWSTR, w};
 
@@ -98,25 +100,59 @@ fn dev(args: &[String]) -> Result<(), String> {
     server::run(options)
 }
 
-/// The everyday mode: no server and no polling, just threads waiting on the pipe and for `stop`.
+/// The everyday mode: no server and no polling, just threads waiting on the pipe, for a click
+/// on the icon and for `stop`.
 fn run(args: &[String]) -> Result<(), String> {
     let file = style_file(args.first())?;
     startup::stop_other();
     std::thread::sleep(Duration::from_millis(200));
     startup::stop_when_asked();
+
+    let current: Arc<Mutex<Option<Arc<Pipe>>>> = Arc::default();
+    let apply = {
+        let (file, current) = (file.clone(), current.clone());
+        move || {
+            let pipe = current.lock().unwrap().clone();
+            let css = if tray::is_paused() { Ok(String::new()) } else { std::fs::read_to_string(&file) };
+            if let (Some(pipe), Ok(css)) = (pipe, css) {
+                _ = pipe.send(&serde_json::json!({ "t": "css", "text": css }).to_string());
+            }
+        }
+    };
+    let custom = args.first().map(|_| file);
+    let resume = apply.clone();
+    tray::start(move |c| match c {
+        tray::Command::Pause => resume(),
+        // The editor asks this process to leave once it is up.
+        tray::Command::Edit => {
+            let mut editor = std::process::Command::new(std::env::current_exe().unwrap_or_default());
+            _ = editor.arg("dev").args(&custom).spawn();
+        }
+    });
+
     let start = Instant::now();
+    let mut short = 0;
     loop {
         match tap::connect() {
             Ok(pipe) => {
                 // Closing the terminal this was started from must not close Chisel.
                 unsafe { _ = bindings::FreeConsole() };
-                let css = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-                if pipe.send(&serde_json::json!({ "t": "css", "text": css }).to_string()).is_ok() {
-                    _ = pipe.read_lines(|_| {});
+                let (pipe, since) = (Arc::new(pipe), Instant::now());
+                *current.lock().unwrap() = Some(pipe.clone());
+                apply();
+                _ = pipe.read_lines(|_| {});
+                *current.lock().unwrap() = None;
+                // If Explorer keeps closing just after getting the style, the style may be why.
+                short = if since.elapsed() < Duration::from_secs(60) { short + 1 } else { 0 };
+                if short == 2 {
+                    tray::pause_because("La barra si è riavviata due volte di fila, quindi ho sospeso il tuo stile.");
                 }
             }
             // The copy that ran before may need a moment to leave.
-            Err(e) if e.busy && start.elapsed() > Duration::from_secs(5) => return Err(e.message),
+            Err(e) if e.busy && start.elapsed() > Duration::from_secs(5) => {
+                tray::remove();
+                return Err(e.message);
+            }
             Err(_) => {}
         }
         // Explorer restarted, or isn't up yet.

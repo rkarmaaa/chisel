@@ -80,6 +80,46 @@ export function set(text, selector, name, value) {
   return `${text.slice(0, rule.open + 1)}\n  ${name}: ${value};\n${text.slice(rule.open + 1).replace(/^[ \t]*\n/, '')}`;
 }
 
+// ---- Variables -----------------------------------------------------------------------------
+
+const roots = (text) => rules(text).filter((r) => r.selector === ':root');
+
+/** Every global variable with its value: { '--accento': '#7c5cff' } */
+export const variables = (text) =>
+  Object.fromEntries(roots(text).flatMap((r) => r.decls.filter((d) => d.name.startsWith('--')).map((d) => [d.name, d.value])));
+
+export function setVariable(text, name, value) {
+  const d = roots(text).flatMap((r) => r.decls).findLast((d) => d.name === name);
+  if (d) return `${text.slice(0, d.from)}${name}: ${value};${text.slice(d.to)}`;
+  if (roots(text).length) return set(text, ':root', name, value);
+  // Before the rules that use it, but after the comment a file starts with.
+  const at = text.match(/^\s*(\/\*[\s\S]*?\*\/\s*)?/)[0].length;
+  return `${text.slice(0, at)}:root {\n  ${name}: ${value};\n}\n\n${text.slice(at)}`;
+}
+
+const use = (name) => new RegExp(`var\\(\\s*${name}\\s*(?:,[^()]*)?\\)`, 'g');
+export const countUses = (text, name) => text.match(use(name))?.length ?? 0;
+
+/** Leaves its value wherever the variable was used. */
+export function removeVariable(text, name) {
+  const value = variables(text)[name];
+  const d = roots(text).flatMap((r) => r.decls).findLast((d) => d.name === name);
+  if (!d) return text;
+  let from = text.lastIndexOf('\n', d.from - 1) + 1;
+  let to = text.indexOf('\n', d.to) + 1;
+  if (!to || text.slice(from, d.from).trim() || text.slice(d.to, to).trim()) [from, to] = [d.from, d.to];
+  const out = (text.slice(0, from) + text.slice(to)).replace(use(name), () => value);
+  return out.replace(/:root\s*\{\s*\}\n*/, '');
+}
+
+export const renameVariable = (text, name, next) => text.replace(new RegExp(`${name}(?![\\w-])`, 'g'), next);
+
+/** Puts the variables' values in place of `var(…)`. */
+export function resolve(value, all, depth = 0) {
+  if (!value?.includes('var(') || depth > 8) return value;
+  return resolve(value.replace(/var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g, (m, name, other) => all[name] ?? other?.trim() ?? ''), all, depth + 1);
+}
+
 export const lineOf = (text, selector) => {
   const r = find(text, selector);
   return r ? text.slice(0, r.start).split('\n').length : 0;
