@@ -12,7 +12,8 @@ const TAP: &[&str] = &[
     // XAML and composition
     "Windows.UI.Xaml.DependencyObject",
     "Windows.UI.Xaml.UIElement",
-    "Windows.UI.Xaml.IUIElement9",
+    "Windows.UI.Xaml.Controls.TextBlock",
+    "Windows.UI.Xaml.Media.CompositeTransform",
     "Windows.UI.Xaml.FrameworkElement",
     "Windows.UI.Xaml.XamlRoot",
     "Windows.UI.Xaml.Automation.AutomationProperties",
@@ -65,8 +66,8 @@ const CORE: &[&str] = &[
 
 const HOST: &[&str] = &[
     "LoadLibraryExW", "GetProcAddress", "FindWindowW", "GetWindowThreadProcessId", "OpenProcess",
-    "WaitForSingleObject", "CloseHandle", "CoInitializeEx", "ShellExecuteW", "CreateMutexW", "GetLastError",
-    "ERROR_ALREADY_EXISTS",
+    "WaitForSingleObject", "CloseHandle", "CoInitializeEx", "ShellExecuteW", "CreateEventW", "SetEvent",
+    "AttachConsole", "MessageBoxW", "RegSetKeyValueW", "RegGetValueW", "RegDeleteKeyValueW",
 ];
 
 fn main() {

@@ -2,7 +2,7 @@
 //! answers pages it served itself.
 
 use crate::bindings::*;
-use crate::tap;
+use crate::{startup, tap};
 use chisel_core::pipe::Pipe;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -10,48 +10,94 @@ use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use windows_core::{HSTRING, PCWSTR, w};
+
+macro_rules! assets {
+    ($($name:literal $kind:literal),* $(,)?) => {
+        &[$((concat!("/", $name), $kind, include_str!(concat!("../../../ui/", $name)))),*]
+    };
+}
+const ASSETS: &[(&str, &str, &str)] = assets![
+    "index.html" "text/html",
+    "app.css" "text/css",
+    "app.js" "text/javascript",
+    "catalog.js" "text/javascript",
+    "icons.js" "text/javascript",
+    "sheet.js" "text/javascript",
+    "themes.js" "text/javascript",
+    "icon.svg" "image/svg+xml",
+];
 
 const MAX_BODY: usize = 4 << 20;
 
+pub struct Options {
+    pub file: PathBuf,
+    pub custom_file: bool,
+    pub port: u16,
+    pub open: bool,
+    /// Keep serving after the last page is closed.
+    pub stay: bool,
+}
+
 struct Hub {
-    file: PathBuf,
-    port: u16,
+    options: Options,
     pipe: Mutex<Option<Arc<Pipe>>>,
     pages: Mutex<Vec<Sender<String>>>,
     css: Mutex<String>,
     status: Mutex<Value>,
 }
 
-pub fn run(file: PathBuf, port: u16, open: bool) -> Result<(), String> {
-    let css = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("La porta {port} non è disponibile: {e}"))?;
+pub fn run(options: Options) -> Result<(), String> {
+    let (port, open) = (options.port, options.open);
+    let css = std::fs::read_to_string(&options.file).map_err(|e| format!("{}: {e}", options.file.display()))?;
+    startup::stop_other();
+    let start = Instant::now();
+    let listener = loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(l) => break l,
+            Err(e) if start.elapsed() > Duration::from_secs(3) => return Err(format!("La porta {port} non è disponibile: {e}")),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    };
+    startup::stop_when_asked();
+    if startup::is_on() {
+        // Keep the copy that starts with Windows as new as this one.
+        _ = startup::install();
+    }
     let hub = Arc::new(Hub {
-        file,
-        port,
+        options,
         pipe: Mutex::new(None),
         pages: Mutex::default(),
         css: Mutex::new(css),
         status: Mutex::new(json!({ "t": "status", "ok": false, "message": "Mi collego alla barra" })),
     });
     let url = format!("http://localhost:{port}/");
-    println!("Inspector: {url}\nStile:     {}\nCtrl+C chiude Chisel e ripristina la barra.", hub.file.display());
+    println!("Editor: {url}\nStile:  {}", hub.options.file.display());
 
-    let h = hub.clone();
-    std::thread::spawn(move || h.keep_connected());
-    let h = hub.clone();
-    std::thread::spawn(move || h.watch_file());
+    for work in [Hub::keep_connected, Hub::watch_file, Hub::leave_when_unused] {
+        let hub = hub.clone();
+        std::thread::spawn(move || work(&hub));
+    }
     if open {
         let url = HSTRING::from(&url);
         let none = PCWSTR::null();
         unsafe { ShellExecuteW(std::ptr::null_mut(), w!("open"), PCWSTR(url.as_ptr()), none, none, 1) };
     }
+    // Windows tries IPv6 first for “localhost” and loses a fifth of a second when nobody answers.
+    if let Ok(v6) = TcpListener::bind(("::1", port)) {
+        let hub = hub.clone();
+        std::thread::spawn(move || serve(v6, hub));
+    }
+    serve(listener, hub);
+    Ok(())
+}
+
+fn serve(listener: TcpListener, hub: Arc<Hub>) {
     for stream in listener.incoming().flatten() {
         let hub = hub.clone();
         std::thread::spawn(move || _ = hub.answer(stream));
     }
-    Ok(())
 }
 
 impl Hub {
@@ -97,9 +143,36 @@ impl Hub {
         }
     }
 
+    /// Once the editor is closed, the light mode takes over and this server goes away.
+    fn leave_when_unused(&self) {
+        if self.options.stay {
+            return;
+        }
+        let mut unused = 0;
+        let mut seen = false;
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            // Sending notices the pages that are gone.
+            self.broadcast(r#"{"t":"ping"}"#);
+            let open = !self.pages.lock().unwrap().is_empty();
+            seen |= open;
+            unused = if open { 0 } else { unused + 1 };
+            // Longer at first: the browser may still be starting.
+            if unused >= if seen { 4 } else { 24 } {
+                let mut light = std::process::Command::new(std::env::current_exe().unwrap_or_default());
+                light.arg("run");
+                if self.options.custom_file {
+                    light.arg(&self.options.file);
+                }
+                _ = light.spawn();
+                return;
+            }
+        }
+    }
+
     /// Picks up changes made in another editor.
     fn watch_file(&self) {
-        let modified = || std::fs::metadata(&self.file).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+        let modified = || std::fs::metadata(&self.options.file).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
         let mut last = modified();
         loop {
             std::thread::sleep(Duration::from_millis(400));
@@ -108,7 +181,7 @@ impl Hub {
                 continue;
             }
             last = now;
-            let Ok(text) = std::fs::read_to_string(&self.file) else { continue };
+            let Ok(text) = std::fs::read_to_string(&self.options.file) else { continue };
             let changed = {
                 let mut css = self.css.lock().unwrap();
                 let changed = *css != text;
@@ -148,16 +221,15 @@ impl Hub {
             }
         }
         // Checking the host stops other names from being pointed at this computer.
-        if host != format!("localhost:{}", self.port) && host != format!("127.0.0.1:{}", self.port) {
+        if host != format!("localhost:{}", self.options.port) && host != format!("127.0.0.1:{}", self.options.port) {
             return reply(&stream, "403 Forbidden", "text/plain", b"");
         }
         match (method.as_str(), path.as_str()) {
-            ("GET", "/") => asset(&stream, "text/html", "index.html", include_str!("../../../ui/index.html")),
-            ("GET", "/app.css") => asset(&stream, "text/css", "app.css", include_str!("../../../ui/app.css")),
-            ("GET", "/app.js") => asset(&stream, "text/javascript", "app.js", include_str!("../../../ui/app.js")),
-            ("GET", "/sheet.js") => asset(&stream, "text/javascript", "sheet.js", include_str!("../../../ui/sheet.js")),
-            ("GET", "/icon.svg") => asset(&stream, "image/svg+xml", "icon.svg", include_str!("../../../ui/icon.svg")),
             ("GET", "/events") => self.events(stream),
+            ("GET", _) => match ASSETS.iter().find(|(name, ..)| path == *name || path == "/" && *name == "/index.html") {
+                Some((name, kind, built_in)) => asset(&stream, kind, name, built_in),
+                None => reply(&stream, "404 Not Found", "text/plain", b""),
+            },
             ("POST", "/send" | "/css") if own && length <= MAX_BODY => {
                 let mut body = vec![0; length];
                 input.read_exact(&mut body)?;
@@ -166,11 +238,20 @@ impl Hub {
                     // Remembering the text first keeps the file watcher from echoing it.
                     self.css.lock().unwrap().clone_from(&text);
                     self.send_css();
-                    std::fs::write(&self.file, text).is_ok()
+                    std::fs::write(&self.options.file, text).is_ok()
                 } else {
                     serde_json::from_slice(&body).is_ok_and(|m| self.send(&m))
                 };
                 reply(&stream, if ok { "200 OK" } else { "503 Service Unavailable" }, "text/plain", b"")
+            }
+            ("POST", "/autostart/on" | "/autostart/off") if own => {
+                let done = startup::set(path.ends_with("on"));
+                let ok = done.is_ok();
+                reply(&stream, if ok { "200 OK" } else { "500 Internal Server Error" }, "text/plain", done.err().unwrap_or_default().as_bytes())
+            }
+            ("POST", "/quit") if own => {
+                reply(&stream, "200 OK", "text/plain", b"")?;
+                std::process::exit(0)
             }
             _ => reply(&stream, "404 Not Found", "text/plain", b""),
         }
@@ -182,9 +263,9 @@ impl Hub {
         let (tx, rx): (_, Receiver<String>) = channel();
         let start = json!({
             "t": "start",
-            "file": self.file.display().to_string(),
+            "file": self.options.file.display().to_string(),
             "text": *self.css.lock().unwrap(),
-            "properties": chisel_core::map::PROPERTIES,
+            "autostart": startup::is_on(),
         });
         _ = tx.send(start.to_string());
         _ = tx.send(self.status.lock().unwrap().to_string());
@@ -202,7 +283,7 @@ impl Hub {
 /// Development builds read the page from disk, so a reload is enough to see a change.
 fn asset(stream: &TcpStream, kind: &str, name: &str, built_in: &str) -> std::io::Result<()> {
     let live = cfg!(debug_assertions)
-        .then(|| std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui").join(name)).ok())
+        .then(|| std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui").join(name.trim_start_matches('/'))).ok())
         .flatten();
     reply(stream, "200 OK", kind, live.as_deref().unwrap_or(built_in.as_bytes()))
 }

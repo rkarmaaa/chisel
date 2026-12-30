@@ -3,7 +3,7 @@
 use crate::bindings::*;
 use crate::{E_FAIL, S_OK, Shared, guard, paint, server, ui};
 use crate::picker::Picker;
-use chisel_core::css::{self, Sheet, short_type};
+use chisel_core::css::{self, Decl, Sheet, short_type};
 use chisel_core::map::{self, Prop, Value};
 use serde_json::{Value as Json, json};
 use std::cell::RefCell;
@@ -11,7 +11,6 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::mem::ManuallyDrop;
 use std::rc::Rc;
 use windows_core::{BSTR, HRESULT, IInspectable, Interface, implement};
-use windows_numerics::Vector3;
 
 type Handle = InstanceHandle;
 
@@ -24,6 +23,16 @@ const SOURCE_STYLE: i32 = 3;
 
 fn text(s: &BSTR) -> String {
     String::from_utf16_lossy(s)
+}
+
+fn is_button(ty: &str) -> bool {
+    let name = short_type(ty);
+    !ty.starts_with("Windows.") && (name.ends_with("Button") || name.ends_with("IconView"))
+}
+
+/// Icon fonts keep their symbols in Unicode's private use area.
+fn is_symbol(text: &str) -> bool {
+    text.chars().any(|c| ('\u{e000}'..='\u{f8ff}').contains(&c))
 }
 
 enum Change {
@@ -114,9 +123,7 @@ enum Original {
     Unset,
     Object(IInspectable),
     Null,
-    /// Scale, translation and rotation are not XAML properties with a source.
-    Vector(Vector3),
-    Number(f32),
+    Transform(Option<Transform>, Point),
 }
 
 /// How a property is addressed: its number and declared type.
@@ -138,6 +145,7 @@ pub struct State {
     /// One brush serves every element with the same background.
     brushes: Vec<(map::Paint, Handle, IInspectable)>,
     pub picker: Picker,
+    waking: Vec<(Handle, f64)>,
     dirty: HashSet<Handle>,
     settling: bool,
     /// Problems found while applying, by line.
@@ -181,6 +189,7 @@ impl State {
             sheet: Sheet::default(),
             brushes: vec![],
             picker: Picker::default(),
+            waking: vec![],
             dirty: HashSet::new(),
             settling: false,
             problems: BTreeSet::new(),
@@ -340,7 +349,10 @@ impl State {
                 }
             }
             "pick" => self.pick(m["on"].as_bool().unwrap_or(false)),
-            "highlight" => self.highlight(handle()),
+            "highlight" => {
+                let all = m["hs"].as_array().into_iter().flatten().filter_map(|h| h.as_str()?.parse().ok());
+                self.highlight(&all.collect::<Vec<_>>());
+            }
             _ => {}
         }
     }
@@ -390,13 +402,82 @@ impl State {
         }
     }
 
+    /// The box a button or tray icon draws its background with, and the unnamed one beneath it.
+    /// Windows recolors the first when the button is hovered or active, but not the second.
+    fn surface(&self, h: Handle, depth: usize) -> Option<Handle> {
+        self.nodes.get(&h)?.children.iter().find_map(|c| {
+            let n = self.nodes.get(c)?;
+            match &*n.name {
+                "BackgroundElement" | "BackgroundBorder" => Some(*c),
+                _ if depth == 0 || is_button(&n.ty) => None,
+                _ => self.surface(*c, depth - 1),
+            }
+        })
+    }
+
+    fn plate(&self, surface: Handle) -> Option<Handle> {
+        let parent = self.nodes.get(&self.nodes.get(&surface)?.parent)?;
+        parent.children.iter().copied().take_while(|c| *c != surface).find(|c| {
+            self.nodes.get(c).is_some_and(|n| n.name.is_empty() && short_type(&n.ty) == "Border")
+        })
+    }
+
+    fn ancestors(&self, h: Handle) -> impl Iterator<Item = Handle> {
+        std::iter::successors(self.nodes.get(&h).map(|n| n.parent), |p| self.nodes.get(p).map(|n| n.parent))
+            .take_while(|p| self.nodes.contains_key(p))
+    }
+
+    /// The declarations that end up on an element, weakest first. Most are its own; boxes also
+    /// draw for their button, and text inherits.
+    fn declarations(&self, h: Handle) -> Vec<Decl> {
+        let Some(node) = self.nodes.get(&h) else { return vec![] };
+        let of = |h: Handle| self.sheet.cascade(&View(self, h));
+        let mut parts: Vec<&Decl> = vec![];
+        let own = of(h);
+
+        if short_type(&node.ty) == "TextBlock" {
+            let around: Vec<_> = self.ancestors(h).collect();
+            for a in around.into_iter().rev() {
+                parts.extend(of(a).into_iter().filter(|d| map::is_inherited(&d.name)));
+            }
+            parts.extend(own);
+            // Symbols are letters of a special font, and turn into empty boxes in any other.
+            if self.element::<TextBlock>(h).and_then(|t| t.Text().ok()).is_some_and(|t| is_symbol(&t.to_string())) {
+                parts.retain(|d| d.name != "font-family");
+            }
+        } else {
+            let button = self.ancestors(h).find(|a| self.nodes.get(a).is_some_and(|n| is_button(&n.ty)));
+            let surface = button.and_then(|b| self.surface(b, 4));
+            let boxes = |h: Handle| of(h).into_iter().filter(|d| map::is_box(&d.name));
+            match (button, surface) {
+                _ if is_button(&node.ty) && self.surface(h, 4).is_some() => {
+                    parts.extend(own.into_iter().filter(|d| !map::is_box(&d.name)));
+                }
+                (Some(b), Some(s)) if s == h => {
+                    let plate = self.plate(h).is_some();
+                    parts.extend(boxes(b).chain(own).filter(|d| !plate || !map::is_box(&d.name) || d.name == "border-radius"));
+                }
+                (Some(b), Some(s)) if self.plate(s) == Some(h) => parts.extend(boxes(b).chain(boxes(s)).chain(own)),
+                _ => parts.extend(own),
+            }
+            parts.retain(|d| !map::is_inherited(&d.name));
+        }
+
+        let mut out: Vec<Decl> = vec![];
+        for d in parts {
+            out.retain(|o| o.name != d.name);
+            out.push(d.clone());
+        }
+        out
+    }
+
     fn style(&mut self, h: Handle) {
         let Some(node) = self.nodes.get(&h) else { return };
-        let decls = self.sheet.cascade(&View(self, h));
+        let decls = self.declarations(h);
         if decls.is_empty() && node.applied.is_empty() {
             return;
         }
-        let (props, errors) = map::map(&decls, &node.ty);
+        let (props, errors) = map::map(&decls.iter().collect::<Vec<_>>(), &node.ty);
         let stale: Vec<_> = node.applied.keys().filter(|k| !props.iter().any(|p| p.name == **k)).cloned().collect();
         self.problems.extend(errors.into_iter().map(|e| (e.line, e.message)));
         for name in stale {
@@ -418,11 +499,7 @@ impl State {
         let ty = short_type(&node.ty).to_string();
         let first = !node.applied.contains_key(&p.name);
         let original = if p.name.starts_with('@') {
-            self.transform(h, &p.name, &p.value).map_err(|e| match e.code().0 as u32 {
-                // XAML refuses because the taskbar's own code moves this element.
-                0x8007_0005 => format!("{ty} è animato da Windows: trasforma l'elemento che lo contiene o quelli al suo interno, per esempio #IconPanel"),
-                _ => format!("{ty} non può essere trasformato: {}", e.message()),
-            })?
+            self.transform(h, &p.value).map_err(|e| format!("{ty} non può essere trasformato: {}", e.message()))?
         } else {
             let kind = self.kind(h, &p.name).ok_or_else(|| format!("{ty} non ha la proprietà {}", p.name))?;
             let original = if first { self.original(h, &kind, sources) } else { Original::Unset };
@@ -470,17 +547,9 @@ impl State {
     fn restore(&mut self, h: Handle, name: &str) {
         let Some(a) = self.nodes.get_mut(&h).and_then(|n| n.applied.remove(name)) else { return };
         if name.starts_with('@') {
-            let v = match a.original {
-                Original::Vector(v) => (v, 0.0),
-                Original::Number(n) => (Vector3::default(), n),
-                _ => return,
-            };
-            if let Some(e) = self.element::<IUIElement9>(h) {
-                _ = match name {
-                    map::SCALE => e.SetScale(v.0),
-                    map::TRANSLATE => e.SetTranslation(v.0),
-                    _ => e.SetRotation(v.1),
-                };
+            if let (Original::Transform(old, origin), Some(e)) = (a.original, self.element::<UIElement>(h)) {
+                _ = e.SetRenderTransform(old.as_ref());
+                _ = e.SetRenderTransformOrigin(origin);
             }
             return;
         }
@@ -495,38 +564,52 @@ impl State {
                 _ => self.base.ClearProperty(h, index),
             }
         };
+        if name == "Visibility" {
+            ui::wake_later();
+        }
         if hr.is_err() {
             let ty = self.nodes.get(&h).map_or("", |n| short_type(&n.ty)).to_string();
             server::emit(json!({ "t": "error", "message": format!("Non riesco a ripristinare {ty}.{name}: {hr:?}") }));
         }
     }
 
-    fn transform(&self, h: Handle, name: &str, value: &Value) -> windows_core::Result<Original> {
-        let e: IUIElement9 = self.element(h).ok_or(E_FAIL)?;
-        if name != map::TRANSLATE {
-            // Around the middle, like CSS.
-            let f: FrameworkElement = e.cast()?;
-            let center = Vector3 { x: f.ActualWidth()? as f32 / 2.0, y: f.ActualHeight()? as f32 / 2.0, z: 0.0 };
-            e.SetCenterPoint(center)?;
+    /// The dots under running apps grow from nothing when they appear. After being hidden they
+    /// can stay stuck at the start of that animation, until a layout pass changes their size.
+    /// Returns true when a second call has to put the size back.
+    pub fn wake_indicators(&mut self) -> bool {
+        for (h, width) in std::mem::take(&mut self.waking) {
+            if let Some(e) = self.element::<FrameworkElement>(h) {
+                _ = e.SetWidth(width);
+            }
         }
-        Ok(match *value {
-            Value::Vector(x, y) if name == map::SCALE => {
-                let old = e.Scale()?;
-                e.SetScale(Vector3 { x, y, z: 1.0 })?;
-                Original::Vector(old)
+        for (h, _) in self.nodes.iter().filter(|(_, n)| &*n.name == "RunningIndicator") {
+            if let Some(e) = self.element::<FrameworkElement>(*h)
+                && let Ok(width) = e.Width()
+                && width > 0.0
+                && e.ActualWidth().is_ok_and(|w| w > 0.0)
+                && self.bounds(*h).is_some_and(|r| r.width < 0.5)
+            {
+                _ = e.SetWidth(width + 1.0);
+                self.waking.push((*h, width));
             }
-            Value::Vector(x, y) => {
-                let old = e.Translation()?;
-                e.SetTranslation(Vector3 { x, y, z: 0.0 })?;
-                Original::Vector(old)
-            }
-            Value::Number(n) => {
-                let old = e.Rotation()?;
-                e.SetRotation(n)?;
-                Original::Number(old)
-            }
-            _ => return Err(E_FAIL.into()),
-        })
+        }
+        !self.waking.is_empty()
+    }
+
+    fn transform(&self, h: Handle, value: &Value) -> windows_core::Result<Original> {
+        let Value::Transform(t) = value else { return Err(E_FAIL.into()) };
+        let e: UIElement = self.element(h).ok_or(E_FAIL)?;
+        let original = Original::Transform(e.RenderTransform().ok(), e.RenderTransformOrigin()?);
+        let new = CompositeTransform::new()?;
+        new.SetScaleX(t.scale.0.into())?;
+        new.SetScaleY(t.scale.1.into())?;
+        new.SetTranslateX(t.translate.0.into())?;
+        new.SetTranslateY(t.translate.1.into())?;
+        new.SetRotation(t.rotate.into())?;
+        // Around the middle, like CSS.
+        e.SetRenderTransformOrigin(Point { x: 0.5, y: 0.5 })?;
+        e.SetRenderTransform(&new)?;
+        Ok(original)
     }
 
     /// Looks a property up once per element type; reading the whole list is slow.

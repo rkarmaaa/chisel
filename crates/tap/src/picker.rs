@@ -13,7 +13,8 @@ use windows_core::{HRESULT, IUnknown, PCWSTR, interface, w};
 #[derive(Default)]
 pub struct Picker {
     covers: Vec<isize>,
-    outline: isize,
+    /// Reused; only as many as needed are visible.
+    outlines: Vec<isize>,
     hover: Option<u64>,
 }
 
@@ -109,27 +110,34 @@ impl State {
             unsafe { _ = DestroyWindow(c as HWND) };
         }
         self.picker.hover = None;
-        self.highlight(None);
+        self.highlight(&[]);
     }
 
-    pub fn highlight(&mut self, target: Option<u64>) {
-        let area = target.and_then(|h| {
-            let (_, origin, scale) = self.place(self.root_of(h))?;
-            let r = self.bounds(h)?;
-            let px = |n: f32| (n * scale).round() as i32;
-            (r.width > 0.0 && r.height > 0.0).then(|| (origin.x + px(r.x), origin.y + px(r.y), px(r.width).max(1), px(r.height).max(1)))
-        });
-        unsafe {
-            match area {
-                Some((x, y, w, h)) => {
-                    if self.picker.outline == 0 {
-                        register();
-                        self.picker.outline = window(WS_EX_TRANSPARENT, 120, w!("ChiselOutline"));
-                    }
-                    _ = SetWindowPos(self.picker.outline as HWND, HWND_TOPMOST as HWND, x, y, w, h, SWP_NOACTIVATE_SHOW);
-                }
-                None if self.picker.outline != 0 => _ = ShowWindow(self.picker.outline as HWND, SW_HIDE),
-                None => {}
+    pub fn highlight(&mut self, targets: &[u64]) {
+        let areas: Vec<_> = targets
+            .iter()
+            .filter_map(|h| {
+                let (_, origin, scale) = self.place(self.root_of(*h))?;
+                let r = self.bounds(*h)?;
+                let px = |n: f32| (n * scale).round() as i32;
+                (r.width > 0.0 && r.height > 0.0)
+                    .then(|| (origin.x + px(r.x), origin.y + px(r.y), px(r.width).max(1), px(r.height).max(1)))
+            })
+            .take(64)
+            .collect();
+        if !areas.is_empty() {
+            register();
+        }
+        while self.picker.outlines.len() < areas.len() {
+            self.picker.outlines.push(window(WS_EX_TRANSPARENT, 120, w!("ChiselOutline")));
+        }
+        for (i, hwnd) in self.picker.outlines.iter().enumerate() {
+            let hwnd = *hwnd as HWND;
+            unsafe {
+                _ = match areas.get(i) {
+                    Some((x, y, w, h)) => SetWindowPos(hwnd, HWND_TOPMOST as HWND, *x, *y, *w, *h, SWP_NOACTIVATE_SHOW),
+                    None => ShowWindow(hwnd, SW_HIDE),
+                };
             }
         }
     }
@@ -151,7 +159,7 @@ impl State {
         let at = self.element_at(p);
         if at != self.picker.hover {
             self.picker.hover = at;
-            self.highlight(at);
+            self.highlight(&at.into_iter().collect::<Vec<_>>());
             server::emit(json!({ "t": "hover", "h": at.map(|h| h.to_string()) }));
         }
     }

@@ -8,6 +8,8 @@ use windows_core::{PCWSTR, w};
 
 const WM_TASK: u32 = 0x8000 + 1; // WM_APP + 1
 const WM_SETTLE: u32 = 0x8000 + 2;
+const WM_TIMER: u32 = 0x113;
+const WAKE_TIMER: usize = 1;
 const HWND_MESSAGE: isize = -3;
 
 type Task = Box<dyn FnOnce(&mut State) + Send>;
@@ -85,6 +87,12 @@ pub fn post_settle() {
     post_message(WM_SETTLE, 0);
 }
 
+/// Checks the running indicators once Windows is done animating them.
+pub fn wake_later() {
+    let hwnd = WINDOW.load(Ordering::Acquire) as HWND;
+    unsafe { _ = SetTimer(hwnd, WAKE_TIMER, 500, None) };
+}
+
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         WM_TASK => {
@@ -94,6 +102,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         }
         WM_SETTLE => {
             guard((), || engine::with_state(State::settle));
+            0
+        }
+        WM_TIMER => {
+            unsafe { _ = KillTimer(hwnd, w) };
+            guard((), || {
+                engine::with_state(|s| {
+                    if s.wake_indicators() {
+                        unsafe { _ = SetTimer(hwnd, WAKE_TIMER, 80, None) };
+                    }
+                })
+            });
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, message, w, l) },

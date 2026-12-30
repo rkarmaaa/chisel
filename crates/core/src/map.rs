@@ -34,8 +34,14 @@ pub enum Value {
     /// Parsed by XAML itself. `ty` names a class when the property's own type is abstract.
     Text { ty: Option<&'static str>, text: String },
     Paint(Paint),
-    Vector(f32, f32),
-    Number(f32),
+    Transform(Transform),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transform {
+    pub scale: (f32, f32),
+    pub translate: (f32, f32),
+    pub rotate: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,18 +51,18 @@ pub struct Prop {
     pub line: usize,
 }
 
-/// Names of the transforms that are set directly on the element instead of through a XAML property.
-pub const SCALE: &str = "@scale";
-pub const TRANSLATE: &str = "@translate";
-pub const ROTATE: &str = "@rotate";
+/// Scale, translation and rotation are one value, set on the element itself.
+pub const TRANSFORM: &str = "@transform";
 
-/// Every CSS property Chisel knows, for the inspector's autocompletion.
-pub const PROPERTIES: &[&str] = &[
-    "background", "backdrop-filter", "grain", "border", "border-color", "border-width", "border-radius", "color",
-    "font-family", "font-size", "font-weight", "font-style", "letter-spacing", "text-align", "width", "height",
-    "min-width", "min-height", "max-width", "max-height", "margin", "padding", "gap", "opacity", "visibility",
-    "display", "scale", "translate", "rotate", "icon", "content",
-];
+/// What a button's inner box draws on its behalf.
+pub fn is_box(name: &str) -> bool {
+    matches!(name, "background" | "background-color" | "backdrop-filter" | "grain") || name.starts_with("border")
+}
+
+/// What text takes from the elements around it, as in CSS.
+pub fn is_inherited(name: &str) -> bool {
+    matches!(name, "color" | "font-family" | "font-size" | "font-weight" | "font-style" | "letter-spacing" | "text-align")
+}
 
 const BITMAP: &str = "Windows.UI.Xaml.Media.Imaging.BitmapImage";
 const SOLID: &str = "Windows.UI.Xaml.Media.SolidColorBrush";
@@ -72,6 +78,8 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
     let mut errors = vec![];
     let mut paint = Paint { fill: Fill::None, blur: 0.0, saturation: 1.0, grain: 0.0 };
     let mut paint_line = None;
+    let mut transform = Transform { scale: (1.0, 1.0), translate: (0.0, 0.0), rotate: 0.0 };
+    let mut transform_line = None;
     for d in decls {
         let v = d.value.as_str();
         let mut set = |name: &str, value| {
@@ -151,13 +159,18 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
                 "display" => set("Visibility", text(if v == "none" { "Collapsed" } else { "Visible" }.into())),
                 "scale" => {
                     let (x, y) = pair(v, ratio)?;
-                    set(SCALE, Value::Vector(x, y.unwrap_or(x)))
+                    transform.scale = (x, y.unwrap_or(x));
+                    transform_line.get_or_insert(d.line);
                 }
                 "translate" => {
                     let (x, y) = pair(v, length)?;
-                    set(TRANSLATE, Value::Vector(x, y.unwrap_or(0.0)))
+                    transform.translate = (x, y.unwrap_or(0.0));
+                    transform_line.get_or_insert(d.line);
                 }
-                "rotate" => set(ROTATE, Value::Number(angle(v)?)),
+                "rotate" => {
+                    transform.rotate = angle(v)?;
+                    transform_line.get_or_insert(d.line);
+                }
                 "icon" | "src" => set("Source", Value::Text { ty: Some(BITMAP), text: url(v)? }),
                 "content" => set("Text", text(v.trim_matches(['"', '\'']).into())),
                 n if n.starts_with(|c: char| c.is_ascii_uppercase()) => set(n, text(v.trim_matches(['"', '\'']).into())),
@@ -176,6 +189,25 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
             _ => Value::Paint(paint),
         };
         out.push(Prop { name: if shape { "Fill" } else { "Background" }.into(), value, line });
+    }
+    if let Some(line) = transform_line {
+        out.push(Prop { name: TRANSFORM.into(), value: Value::Transform(transform), line });
+    }
+    let find = |out: &[Prop], name: &str| out.iter().find(|p| p.name == name).cloned();
+    let text = |s: &str| Value::Text { ty: None, text: s.into() };
+    if short_type(ty) == "Image" {
+        // Like an <img>: with one side given, the other follows the picture.
+        for (one, other) in [("Width", "Height"), ("Height", "Width")] {
+            if let (Some(p), None) = (find(&out, one), find(&out, other)) {
+                out.push(Prop { name: other.into(), value: text("NaN"), line: p.line });
+                break;
+            }
+        }
+    }
+    if let Some(p) = find(&out, "Visibility").filter(|p| p.value == text("Collapsed")) {
+        // Windows shows some elements again by itself; it leaves their opacity alone.
+        out.retain(|p| p.name != "Opacity");
+        out.push(Prop { name: "Opacity".into(), value: text("0"), line: p.line });
     }
     (out, errors)
 }
@@ -415,6 +447,20 @@ mod tests {
         assert_eq!(texts("background: red", shape), [t("Fill", "#FFFF0000")]);
         assert_eq!(texts("border: 2px solid rgb(0, 0, 0)", shape), [t("StrokeThickness", "2"), t("Stroke", "#FF000000")]);
         assert_eq!(texts("border: 2px solid rgb(0, 0, 0)", "Grid"), [t("BorderThickness", "2"), t("BorderBrush", "#FF000000")]);
+    }
+
+    #[test]
+    fn transforms_are_one_value() {
+        let (p, _) = one("scale: 1.2; rotate: 5deg; translate: 0px -2px", "Grid");
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].value, Value::Transform(Transform { scale: (1.2, 1.2), translate: (0.0, -2.0), rotate: 5.0 }));
+    }
+
+    #[test]
+    fn images_keep_their_shape_and_hidden_means_hidden() {
+        assert_eq!(texts("width: 30px", "Image"), [t("Width", "30"), t("Height", "NaN")]);
+        assert_eq!(texts("width: 30px; height: 20px", "Image"), [t("Width", "30"), t("Height", "20")]);
+        assert_eq!(texts("opacity: .5; display: none", "Image"), [t("Visibility", "Collapsed"), t("Opacity", "0")]);
     }
 
     #[test]

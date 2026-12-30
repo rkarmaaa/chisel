@@ -9,8 +9,8 @@ Chisel non sostituisce la barra: modifica quella di Windows e, quando si chiude,
   backdrop-filter: blur(24px) saturate(150%);
   grain: 0.06;
 }
-TaskListButton #BackgroundElement { border-radius: 14px; }
-TaskListButton[title^="Google Chrome"] #IconPanel { scale: 1.1; }
+TaskListButton { border-radius: 14px; }
+TaskListButton[title^="Google Chrome"] { scale: 1.1; }
 ```
 
 ## Uso
@@ -19,12 +19,30 @@ Servono Windows 11 e Rust 1.88 o successivo.
 
 ```powershell
 cargo build --release
-.\target\release\chisel.exe dev   # inspector su http://localhost:7411
-.\target\release\chisel.exe run   # uso quotidiano, senza inspector
+.\target\release\chisel.exe
 ```
 
-Lo stile sta in `%USERPROFILE%\.chisel\style.css`. Puoi passare un altro file come argomento.
-Con `dev` puoi modificarlo anche dal tuo editor: la barra si aggiorna quando salvi.
+Si apre l'editor nel browser, su http://localhost:7411. Ogni modifica si vede subito e viene salvata.
+Quando chiudi la scheda, dopo circa 20 secondi l'editor si spegne e resta attiva solo la modalità leggera,
+che non ha finestre né server.
+
+| Comando | Effetto |
+|---|---|
+| `chisel` | apre l'editor |
+| `chisel run` | applica lo stile, senza editor |
+| `chisel stop` | chiude Chisel e ripristina la barra |
+| `chisel autostart on` / `off` | avvio insieme a Windows; è anche nelle impostazioni dell'editor |
+
+Lo stile sta in `%USERPROFILE%\.chisel\style.css`. `dev` e `run` accettano un altro file come argomento.
+Puoi modificarlo anche dal tuo editor di testo: con l'editor di Chisel aperto, la barra si aggiorna quando salvi.
+
+L'avvio automatico usa una copia del programma in `%USERPROFILE%\.chisel\bin`.
+
+## Temi
+
+Un tema è un normale file CSS. Dall'editor puoi esportare il tuo stile, importarne uno o trascinarlo nella pagina.
+Tutto questo vive solo nell'editor: la modalità leggera legge un unico file e non fa altro.
+Le immagini del tuo PC non vengono incluse nel tema.
 
 ## Selettori
 
@@ -45,15 +63,16 @@ Con `dev` puoi modificarlo anche dal tuo editor: la barra si aggiorna quando sal
 - **Contenuto:** `icon: url("C:/icone/app.png")`, `content: "testo"`
 - **XAML:** qualsiasi proprietà scritta con la maiuscola, per esempio `HorizontalAlignment: Center`
 
+Sfondo, bordo e angoli scritti su un pulsante valgono anche quando è attivo o sotto il puntatore.
+Le proprietà del testo si ereditano: `SystemTrayFrame { color: white; }` colora tutta l'area di notifica.
+
 Le variabili si dichiarano in `:root { --nome: valore }` e si usano con `var(--nome)`.
 
 ## Limiti noti
 
-- Windows imposta da sé sfondo e bordo dei pulsanti attivi, premuti o sotto il puntatore: in quegli
-  stati `background` su `#BackgroundElement` non ha effetto.
-- `scale` e `rotate` non funzionano sugli elementi che Windows anima, come `#Icon`. Usa `#IconPanel`.
-- Le icone di rete, volume e simili sono caratteri di un font speciale: `font-family` su tutti i `TextBlock` le
-  sostituisce con dei quadratini. Per l'orologio usa `DateTimeIconContent TextBlock`.
+- Il puntino sotto l'app attiva mantiene il colore principale di Windows: `background` vale per le altre app.
+- I simboli di rete, volume e simili sono caratteri di un font speciale, quindi `font-family` li lascia com'erano.
+- `backdrop-filter` sfoca ciò che sta dietro alla barra: su un singolo pulsante, sopra uno sfondo uniforme, non si nota.
 - L'altezza complessiva della barra resta quella di Windows.
 - Strumenti che usano la stessa diagnostica XAML, come TranslucentTB e alcune mod di Windhawk, possono entrare in conflitto.
 - Il codice gira dentro Explorer: un aggiornamento di Windows può cambiare gli elementi, e un errore può far riavviare Explorer.
@@ -63,10 +82,11 @@ Le variabili si dichiarano in `:root { --nome: valore }` e si usano con `var(--n
 | Cartella | Contenuto |
 |---|---|
 | `crates/tap` | la DLL caricata in Explorer: albero degli elementi, stili, selettore |
-| `crates/host` | `chisel.exe`: caricamento della DLL e server dell'inspector |
+| `crates/host` | `chisel.exe`: caricamento della DLL e server dell'editor |
 | `crates/core` | parser, mappatura da CSS a XAML e named pipe |
 | `crates/bindgen` | rigenera i binding di Windows: `cargo run -p chisel-bindgen` |
-| `ui` | l'inspector, senza dipendenze |
+| `ui` | l'editor, senza dipendenze |
+| `design` | loghi e icone di prova; apri `scelta.html` |
 
 Per lavorare su Chisel usa `cargo build --profile fast`: compila in fretta e legge `ui/` dal disco.
 I test sono `cargo test` e, dentro `ui`, `node --test`.
