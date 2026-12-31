@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { accents, indentOf, lineOf, locate, reindent, resolve, set, setIndent, timing, useTiming, values } from './sheet.js';
+import { accents, indentOf, lineOf, locate, reindent, resolve, set, setIndent, timing, useTiming, values, withBorder } from './sheet.js';
 
 test('adds a rule, then a second declaration, then removes both', () => {
   let t = set('', '#A>B', 'width', '3px');
@@ -93,4 +93,10 @@ test('times and curves are told apart, and take their place in a transition', ()
   assert.equal(useTiming('scale 1s', '--w', all), 'var(--w)');
   assert.equal(useTiming('opacity 1s, scale 2s', '--t', all), 'opacity var(--t), scale var(--t)');
   assert.equal(resolve('var(--perché)', all), '3s');
+});
+
+test('the fields read the width and color out of `border`', () => {
+  assert.deepEqual(withBorder({ border: '1px solid rgb(1, 2, 3)' }), { border: '1px solid rgb(1, 2, 3)', 'border-width': '1px', 'border-color': 'rgb(1, 2, 3)' });
+  assert.equal(withBorder({ border: '1px solid var(--a)', 'border-color': 'red' })['border-color'], 'red');
+  assert.deepEqual(withBorder({ width: '1px' }), { width: '1px' });
 });

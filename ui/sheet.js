@@ -67,6 +67,14 @@ export function values(text, selector) {
   return Object.fromEntries((find(text, selector)?.decls ?? []).map((d) => [d.name, d.value]));
 }
 
+/** What `border` says of the width and the color, where they aren't given on their own. */
+export function withBorder(v) {
+  const words = v.border?.match(/[\w-]+\((?:[^()]|\([^()]*\))*\)|\S+/g) ?? [];
+  const width = words.find((w) => /^[\d.]+[a-z]*$/i.test(w));
+  const color = words.find((w) => w !== width && !/^(none|solid|dashed|dotted|double|hidden)$/i.test(w));
+  return { ...(width && { 'border-width': width }), ...(color && { 'border-color': color }), ...v };
+}
+
 /** Sets a declaration, or removes it when `value` is null. */
 export function set(text, selector, name, value) {
   const rule = find(text, selector);

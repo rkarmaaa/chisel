@@ -2,7 +2,7 @@ import { appName, CATALOG, matches, short, STATES, withState } from './catalog.j
 import { codeEditor } from './code.js';
 import { formatStyle } from './format.js';
 import { icon } from './icons.js';
-import { accents, countUses, indentOf, locate, normalize, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables, timing, useTiming } from './sheet.js';
+import { accents, countUses, indentOf, locate, normalize, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables, timing, useTiming, withBorder } from './sheet.js';
 import { drawPreview, fitPreview } from './preview.js';
 import { themeMenu } from './theme-menu.js';
 
@@ -107,6 +107,9 @@ const on = {
     if (m.h !== example()?.h || !!m.start !== example().start) return;
     const first = !props.length;
     props = m.props;
+    // Its corners come as CSS, in one value when they are all alike.
+    const corners = m.radius?.split(' ') ?? [];
+    if (corners.length) props = [...props, { name: 'corners', value: new Set(corners).size === 1 ? corners[0] : m.radius, hidden: true }];
     if (first) {
       drawControls();
       scrollBack();
@@ -601,7 +604,7 @@ const GROUPS = {
     { name: 'grain', label: 'Grana', icon: 'grain', kind: 'range', units: ['%', ''], rest: 0 },
   ]],
   border: ['Bordo', [
-    { name: 'border-radius', label: 'Angoli', icon: 'corner', kind: 'range', units: ['px', '%', 'em'], of: 'own' },
+    { name: 'border-radius', label: 'Angoli', icon: 'corner', kind: 'range', units: ['px', '%', 'em'], of: 'own', from: ['corners'] },
     { name: 'border-width', label: 'Spessore', icon: 'weight', kind: 'range', units: ['px', 'em'] },
     { name: 'border-color', label: 'Colore', icon: 'drop', kind: 'color' },
   ]],
@@ -698,7 +701,7 @@ function syncControls() {
   const all = variables(text);
   const own = values(text, selector());
   // What isn't set for this state, or this app, looks the way it does in general.
-  const now = Object.assign({}, ...[values(text, kind.sel), values(text, selectorFor(null)), own]);
+  const now = Object.assign({}, ...[values(text, kind.sel), values(text, selectorFor(null)), own].map(withBorder));
   for (const name in now) now[name] = resolve(now[name], all);
   live.forEach((f) => f(now, own));
   drawHead();
@@ -1433,7 +1436,7 @@ function drawProps() {
   const words = $('rawfilter').value.toLowerCase();
   $('props').replaceChildren(
     ...props
-      .filter((p) => !p.name.includes('.') && p.name.toLowerCase().includes(words))
+      .filter((p) => !p.hidden && !p.name.includes('.') && p.name.toLowerCase().includes(words))
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((p) => el('div', { title: p.type }, el('dt', { textContent: p.name }), el('dd', { textContent: p.value || short(p.vt) }))),
   );

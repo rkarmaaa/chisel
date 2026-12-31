@@ -127,6 +127,8 @@ struct Watch {
 struct Plate {
     panel: Panel,
     border: UIElement,
+    /// The corners of the box it stands in for.
+    radius: Option<String>,
 }
 
 struct Applied {
@@ -462,7 +464,7 @@ impl State {
             "props" => {
                 if let Some(h) = handle() {
                     let props = self.properties(h);
-                    server::emit(json!({ "t": "props", "h": h.to_string(), "props": props }));
+                    server::emit(json!({ "t": "props", "h": h.to_string(), "props": props, "radius": self.usual_radius(h) }));
                 }
             }
             "scene" => {
@@ -737,10 +739,33 @@ impl State {
         let border: UIElement = border.cast().ok()?;
         _ = border.SetIsHitTestVisible(false);
         children.InsertAt(at, &border).ok()?;
-        self.plates.insert(surface, Plate { panel, border });
+        let radius = self.radius(surface);
+        self.plates.insert(surface, Plate { panel, border, radius });
         // XAML has reported the new element by now.
         self.drain();
         Some(())
+    }
+
+    /// The corners Windows gives an element, as CSS.
+    fn radius(&self, h: Handle) -> Option<String> {
+        let c = if let Some(b) = self.element::<IBorder>(h) {
+            b.CornerRadius()
+        } else if let Some(b) = self.element::<IContentPresenter4>(h) {
+            b.CornerRadius()
+        } else {
+            self.element::<IGrid2>(h)?.CornerRadius()
+        }
+        .ok()?;
+        Some(format!("{}px {}px {}px {}px", c.top_left, c.top_right, c.bottom_right, c.bottom_left))
+    }
+
+    /// The corners of what is drawn for an element, before any style. None once a style has changed them.
+    fn usual_radius(&self, h: Handle) -> Option<String> {
+        let h = self.surface(h, 4).filter(|_| self.nodes.get(&h).is_some_and(|n| is_button(&n.ty))).unwrap_or(h);
+        if let Some(p) = self.plates.get(&h) {
+            return p.radius.clone();
+        }
+        self.applied(h, "CornerRadius").is_none().then(|| self.radius(h)).flatten()
     }
 
     /// Removes the boxes nothing is drawn on any more.
@@ -776,6 +801,7 @@ impl State {
         let of = |h: Handle| self.sheet.cascade(&View(self, h, States::Current));
         let mut parts: Vec<&Decl> = vec![];
         let mut hidden = None;
+        let mut usual = None;
         let own = of(h);
 
         if short_type(&node.ty) == "TextBlock" {
@@ -809,13 +835,19 @@ impl State {
                     }
                     parts.extend(boxes(b).chain(own).filter(|d| !plate || !(map::is_box(&d.name) || d.name == "transition") || d.name == "border-radius"));
                 }
-                (Some(b), Some(s)) if self.plate(s) == Some(h) => parts.extend(boxes(b).chain(boxes(s)).chain(own)),
+                (Some(b), Some(s)) if self.plate(s) == Some(h) => {
+                    // It stands in for the box of Windows, so it starts with the same corners.
+                    if let Some(value) = self.plates.get(&s).and_then(|p| p.radius.clone()) {
+                        usual = Some(Decl { name: "border-radius".into(), value, line: 0 });
+                    }
+                    parts.extend(boxes(b).chain(boxes(s)).chain(own));
+                }
                 _ => parts.extend(own),
             }
             parts.retain(|d| !map::is_inherited(&d.name));
         }
 
-        let mut out: Vec<Decl> = hidden.into_iter().collect();
+        let mut out: Vec<Decl> = hidden.into_iter().chain(usual).collect();
         for d in parts {
             out.retain(|o| o.name != d.name);
             out.push(d.clone());
