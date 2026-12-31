@@ -33,7 +33,12 @@ fn memory() -> Value {
     file().and_then(|f| serde_json::from_slice(&std::fs::read(f).ok()?).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
 }
 
-fn remember(name: &str, value: Value) -> Result<(), String> {
+/// One of the things kept beside the style.
+pub fn recall(name: &str) -> Value {
+    memory()[name].take()
+}
+
+pub fn remember(name: &str, value: Value) -> Result<(), String> {
     let mut m = memory();
     m[name] = value;
     let file = file().ok_or("Non trovo la cartella di Chisel")?;
@@ -45,7 +50,7 @@ fn remember(name: &str, value: Value) -> Result<(), String> {
 
 /// On, unless the person turned it off.
 pub fn is_auto() -> bool {
-    memory()["auto"] != false
+    recall("auto") != false
 }
 
 pub fn set_auto(on: bool) -> Result<(), String> {

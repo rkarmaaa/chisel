@@ -214,6 +214,19 @@ h2 { font: 650 27px/36px "Segoe UI Variable Display", "Segoe UI", sans-serif; le
 .force:has(:checked) svg { rotate: 0deg; }
 .force:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
 .fields { padding: 9px 0 9px 20px; border-left: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 26px; min-width: 0; }
+#genie-fields { padding-block: 14px; gap: 14px 26px; }
+#genie-fields > div { flex: 1 1 220px; min-width: 0; }
+#genie-time { display: grid; grid-template-columns: 1fr auto; margin: 8px 0; }
+#genie-time output { color: var(--quiet); font-variant-numeric: tabular-nums; }
+#genie-time input { grid-column: 1 / -1; width: 100%; margin: 4px 0; accent-color: var(--accent); }
+#genie-fields p { color: var(--quiet); }
+#genie-fields > #genie-drawing { flex: 0 1 280px; height: auto; margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--side); }
+#genie-drawing svg { display: block; width: 100%; }
+#genie-drawing .bar { fill: var(--raise); }
+#genie-drawing .app { fill: var(--thumb); }
+#genie-drawing :is(.own, .mark) { fill: var(--accent); }
+#genie-drawing .pane { fill: var(--ground); stroke: var(--thumb); }
+#genie-drawing :is(.top, .text) { fill: var(--thumb); }
 .field { display: inline-flex; align-items: center; min-height: 28px; max-width: 100%; }
 .label svg { width: 14px; height: 14px; color: var(--faint); }
 .set > .label svg { color: var(--accent); }

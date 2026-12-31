@@ -14,6 +14,7 @@ export const BAR_PARTS = [
 export const START_PARTS = [
   ['Ricerca', 'search', ['StartMenu #SearchArea']],
   ['App fissate', 'grid', ['StartMenu #PinnedList']],
+  ['Pulsante dei dettagli', 'more', ['StartMenu #ShowMorePinnedGrid Button']],
   ['Consigliati', 'clock', ['StartMenu #TopLevelSuggestionsRoot']],
   ['Cartelle', 'folder', ['StartMenu CategoryControl', 'StartMenu #AllListHeading']],
   ['Barra in basso', 'foot', ['StartMenu #FooterArea']],
@@ -24,6 +25,7 @@ export const EFFECTS = [
   ['Barra trasparente', 'glass', [['#BackgroundFill', 'background', 'transparent']]],
   ['Un segno per ogni finestra', 'copies', [['#RunningIndicator', 'count', 'windows 5']]],
   ['Icone più grandi al passaggio', 'size', [['TaskListButton:hover #Icon', 'scale', '1.15']]],
+  ['Mostra sempre tutte le app preferite', 'grid', [['StartMenu #PinnedList', 'height', 'fit-content']]],
   ['Start alto quanto il contenuto', 'ends', [['StartMenu', 'height', 'fit-content']]],
 ];
 

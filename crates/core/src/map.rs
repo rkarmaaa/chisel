@@ -40,6 +40,8 @@ pub enum Value {
     Transform(Transform),
     /// How later changes of another property happen.
     Fade(Motion),
+    /// How far from what is behind it an element lies, which makes the shadow Windows gives it.
+    Depth(f32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -100,6 +102,7 @@ pub struct Prop {
 
 /// Scale, translation and rotation are one value, set on the element itself.
 pub const TRANSFORM: &str = "@transform";
+pub const SHADOW: &str = "@shadow";
 /// Not properties, but how two of them change.
 pub const FADE_BACKGROUND: &str = "@background";
 pub const FADE_OPACITY: &str = "@opacity";
@@ -107,6 +110,11 @@ pub const FADE_OPACITY: &str = "@opacity";
 /// What a button's inner box draws on its behalf.
 pub fn is_box(name: &str) -> bool {
     matches!(name, "background" | "background-color" | "backdrop-filter" | "grain") || name.starts_with("border")
+}
+
+/// What the box that casts the shadow of the Start menu takes from the background it is of.
+pub fn casts_shadow(name: &str) -> bool {
+    matches!(name, "shadow" | "border-radius" | "display" | "visibility")
 }
 
 /// What text takes from the elements around it, as in CSS.
@@ -153,6 +161,7 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
                     paint.grain = ratio(v)?.clamp(0.0, 1.0);
                     paint_line.get_or_insert(d.line);
                 }
+                "shadow" => set(SHADOW, Value::Depth(if v == "none" { 0.0 } else { length(v)?.max(0.0) })),
                 "border" => {
                     let (mut width, mut color) = (None, None);
                     for part in css::split_top(v, ' ').into_iter().filter(|p| !p.is_empty()) {
@@ -696,6 +705,14 @@ mod tests {
         assert_eq!(texts("margin: 1px 2px 3px 4px", "Grid"), [t("Margin", "4,1,2,3")]);
         assert_eq!(texts("padding: 1px 2px", "Grid"), [t("Padding", "2,1,2,1")]);
         assert_eq!(texts("border-radius: 1px 2px 3px 4px", "Grid"), [t("CornerRadius", "1,2,3,4")]);
+    }
+
+    #[test]
+    fn shadows() {
+        let depth = |css| one(css, "Border").0.pop().map(|p| (p.name, p.value));
+        assert_eq!(depth("shadow: 48px"), Some((SHADOW.into(), Value::Depth(48.0))));
+        assert_eq!(depth("shadow: none"), Some((SHADOW.into(), Value::Depth(0.0))));
+        assert_eq!(depth("shadow: big"), None);
     }
 
     #[test]

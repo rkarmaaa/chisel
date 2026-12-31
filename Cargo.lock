@@ -9,6 +9,7 @@ dependencies = [
  "chisel-core",
  "serde_json",
  "windows-core",
+ "windows-numerics",
 ]
 
 [[package]]

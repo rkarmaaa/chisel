@@ -20,7 +20,7 @@ The editor reads like a code editor crossed with a Notion page: lines of text wi
   Thin rules divide groups and panels. No cards, tiles, shadows or boxes inside boxes.
 - **Pure greys.** Every background, line and text grey has R = G = B. No tint, ever.
 - **One accent, blue.** It marks what the user has set, what is selected and what has focus. Nothing decorative.
-- **Values are typed.** Never sliders. A number field has its unit beside it; a color shows its HEX code and a square
+- **Values are typed.** Never sliders, except for how long the genie effect takes. A number field has its unit beside it; a color shows its HEX code and a square
   that opens the browser's color picker.
 - **No generic AI look:** gradients, glow, colored icon badges, pill rows, emoji, big rounded corners.
 
@@ -149,6 +149,18 @@ except looking for a new version of Chisel (`update.rs`), which the user can tur
   `ALL APPLICATION PACKAGES` may, and its pipe lives under `LOCAL\`. Its text box animates its own background and padding,
   so `search.rs` hides those and draws ours. Each time the window opens Windows also shifts the box to where the field of
   the Start menu is, counting from the usual place: with a style that adds up twice, so `keep_still` holds it.
+- The search box of the Start menu is a button that is always on, and Windows holds its background and border with an
+  animation, over any value of ours. `fit_field` hides that box and puts one of ours before it, under the same name.
+- The shadow of the Start menu, and of the search results, belongs to an empty box beside the background. What is said of
+  the corners of one has to reach the other.
+- Of a list, count the `Items` and not the elements: Windows keeps some of those after their app is gone.
+- A menu of Win32 is blurred without DPI awareness and light without two functions of `uxtheme.dll` that have only a number
+  (`tray.rs`).
+- The genie effect (`genie.rs`) with plain DWM thumbnails, one for each slice, costs Windows more the more there are: 96 of
+  them left ten frames a second. As visuals of DirectComposition they all move with one `Commit`, at the pace of the screen.
+- The drawing of the genie effect in the dashboard (`ui/genie.js`) follows the same curve as `genie.rs`: change them together.
+- Windows' animation of a window can't be stopped once it has begun (`DWMWA_TRANSITIONS_FORCEDISABLED` comes too late from
+  the event). So it is off beforehand, and on again while the window is minimized and when Chisel leaves.
 - `ActualWidth` of a text is the width of its letters, which lie at the other end of its room when aligned right (`indent`).
 - XAML draws an SVG only with `RasterizePixelWidth` and `Height` set, and otherwise fails with nothing but “Other”. An SVG
   with its own width and height stays that small, so `symbols::fit` takes them away.

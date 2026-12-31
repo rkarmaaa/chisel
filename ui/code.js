@@ -15,6 +15,7 @@ export const PROPERTIES = {
   'backdrop-filter': ['blur(20px)', 'blur(20px) saturate(150%)', 'saturate(150%)'],
   grain: ['0.05', '0.1'],
   border: ['none', '1px solid #3A3A3A'], 'border-color': ['AccentColor'], 'border-width': ['0px', '1px'], 'border-radius': ['8px', '50%'],
+  shadow: ['none', '16px', '32px', '64px'],
   color: ['AccentColor'], 'font-family': ['Segoe UI Variable', 'Bahnschrift', 'Cascadia Code', 'Consolas'], 'font-size': ['12px', '14px'], 'line-height': ['normal', '1.4', '20px'],
   'font-weight': ['300', '400', '600', '700'], 'font-style': [...NUMBERS.font, 'italic'], 'letter-spacing': ['0.05em'], 'text-align': ['left', 'center', 'right'],
   width: NUMBERS.size, height: [...NUMBERS.size, 'fit-content'], 'min-width': [], 'min-height': [], 'max-width': ['none'], 'max-height': ['none'],

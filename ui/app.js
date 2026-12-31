@@ -9,6 +9,7 @@ import { BACKDROPS } from './backdrops.js';
 import { BAR_PARTS, EFFECTS, hides as hidesIn, isOn, showPart, START_PARTS, turn } from './home.js';
 import { four, measures } from './box.js';
 import { readSymbol, SYMBOLS, symbolSvg } from './symbols.js';
+import { drawing } from './genie.js';
 import { themeMenu } from './theme-menu.js';
 
 const $ = (id) => document.getElementById(id);
@@ -74,6 +75,8 @@ const on = {
     $('file').textContent = m.file;
     $('file').title = `Mostra in Esplora file: ${m.file}`;
     $('autostart').checked = m.autostart;
+    $('genie').checked = m.genie;
+    showLong(m.genieLong);
     comeBack(m.text);
   },
   status,
@@ -840,6 +843,11 @@ const GROUPS = {
     { name: 'border-width', label: 'Spessore', icon: 'weight', kind: 'range', units: ['px', 'em'], from: ['BorderThickness', 'StrokeThickness'] },
     { name: 'border-color', label: 'Colore', icon: 'drop', kind: 'color' },
   ]],
+  shadow: ['Ombra', [
+    { name: 'shadow', label: 'Profondità', icon: 'layers', kind: 'range', units: ['px'], rest: () => kind.depth ?? 32 },
+    { name: 'shadow', label: 'Nascondi', icon: 'hidden', kind: 'check', value: '0px' },
+  ]],
+  all: ['Mostra', [{ name: 'height', label: 'Sempre tutte le app preferite', icon: 'grid', kind: 'check', value: 'fit-content' }]],
   text: ['Testo', [
     { name: 'color', label: 'Colore', icon: 'drop', kind: 'color', from: ['Foreground'] },
     { name: 'font-family', label: 'Font', icon: 'font', kind: 'text', list: 'fonts', hint: 'Segoe UI Variable' },
@@ -1867,6 +1875,30 @@ const effects = [(changes) => isOn(text, changes), (changes, on) => {
 }];
 $('home-lines').append(...[['Effetti', EFFECTS, effects], ['Sulla barra', BAR_PARTS, parts], ['In Start', START_PARTS, parts]].map(([title, list, how]) =>
   el('div', { className: 'line' }, el('h3', { textContent: title }), el('div', { className: 'fields' }, ...ticks(list, syncHome, ...how)))));
+
+// Not a matter of style: it stays whatever the theme.
+const genieDrawing = drawing($('genie-drawing').firstElementChild, () => $('genie-long').valueAsNumber);
+function showLong(ms = $('genie-long').valueAsNumber) {
+  $('genie-long').value = ms;
+  $('genie-long').ariaValueText = $('genie-ms').value = `${ms} ms`;
+}
+function labelDrawing() {
+  $('genie-drawing').ariaLabel = $('genie-drawing').title = genieDrawing.paused ? 'Avvia l’illustrazione' : 'Ferma l’illustrazione';
+}
+$('genie-long').oninput = () => {
+  showLong();
+  genieDrawing.again();
+};
+$('genie-long').onchange = async () => {
+  const r = await post(`/genie/long/${$('genie-long').value}`);
+  if (!r?.ok) toast((await r?.text()) || 'Non riesco a cambiare questa impostazione');
+};
+$('genie-drawing').onclick = () => {
+  genieDrawing.pause(!genieDrawing.paused);
+  labelDrawing();
+};
+labelDrawing();
+
 $('home-links').append(...['#BackgroundFill', 'TaskListButton', '#NotificationCenterButton', 'StartMenu'].map((sel) => {
   const k = KINDS_LIST.find((k) => k.sel === sel);
   return el('button', { onclick: () => choose(k) }, icon(k.icon), sel === 'StartMenu' ? 'Menu Start' : k.name);
@@ -2313,13 +2345,16 @@ $('auto-update').onchange = async () => {
 
 // ---- Settings ------------------------------------------------------------------------------
 
-$('autostart').onchange = async () => {
-  const on = $('autostart').checked;
-  const r = await post(`/autostart/${on ? 'on' : 'off'}`);
-  if (r?.ok) return toast(on ? 'Chisel partirà insieme a Windows' : 'Chisel non partirà più da solo');
-  $('autostart').checked = !on;
-  toast((await r?.text()) || 'Non riesco a cambiare questa impostazione');
-};
+const SAID = { autostart: ['Chisel partirà insieme a Windows', 'Chisel non partirà più da solo'], genie: ['Riduci a icona una finestra per vederlo', 'Le finestre tornano a muoversi come prima'] };
+for (const name in SAID) {
+  $(name).onchange = async () => {
+    const on = $(name).checked;
+    const r = await post(`/${name}/${on ? 'on' : 'off'}`);
+    if (r?.ok) return toast(SAID[name][on ? 0 : 1]);
+    $(name).checked = !on;
+    toast((await r?.text()) || 'Non riesco a cambiare questa impostazione');
+  };
+}
 $('quit').onclick = async () => {
   gone = true;
   await post('/quit');

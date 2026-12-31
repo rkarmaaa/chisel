@@ -4,7 +4,7 @@
 use crate::bindings::*;
 use crate::link::Link;
 use crate::tap::Target;
-use crate::{accent, pictures, startup, themes, tray, update};
+use crate::{accent, genie, pictures, startup, themes, tray, update};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -26,6 +26,7 @@ const ASSETS: &[(&str, &str, &str)] = assets![
     "app.js" "text/javascript",
     "app-preview.js" "text/javascript",
     "backdrops.js" "text/javascript",
+    "genie.js" "text/javascript",
     "home.js" "text/javascript",
     "catalog.js" "text/javascript",
     "code.js" "text/javascript",
@@ -113,6 +114,8 @@ pub fn run(options: Options) -> Result<(), String> {
     if open {
         show();
     }
+    let taskbar = hub.clone();
+    genie::start(move |message| taskbar.bar.send(message));
     let paused = hub.clone();
     tray::start(move |c| match c {
         tray::Command::Edit => show(),
@@ -189,7 +192,12 @@ impl Hub {
                 self.set_status(true, "Collegato alla barra");
                 self.send_css();
             };
-            match self.bar.hold(ready, |line| self.broadcast(line)) {
+            let on_line = |line: &str| {
+                if !genie::hear(line) {
+                    self.broadcast(line);
+                }
+            };
+            match self.bar.hold(ready, on_line) {
                 Ok(()) => self.set_status(false, "Explorer si è chiuso, aspetto che torni"),
                 Err(e) => self.set_status(false, &e.message),
             }
@@ -402,10 +410,15 @@ impl Hub {
                     Err(e) => reply(&stream, "400 Bad Request", "text/plain", e.as_bytes()),
                 }
             }
-            ("POST", "/autostart/on" | "/autostart/off") if own => {
-                let done = startup::set(path.ends_with("on"));
+            ("POST", "/autostart/on" | "/autostart/off" | "/genie/on" | "/genie/off") if own => {
+                let set = if path.starts_with("/genie") { genie::set } else { startup::set };
+                let done = set(path.ends_with("on"));
                 let ok = done.is_ok();
                 reply(&stream, if ok { "200 OK" } else { "500 Internal Server Error" }, "text/plain", done.err().unwrap_or_default().as_bytes())
+            }
+            ("POST", length) if own && length.starts_with("/genie/long/") => {
+                let done = genie::set_long(&length["/genie/long/".len()..]);
+                reply(&stream, if done.is_ok() { "200 OK" } else { "400 Bad Request" }, "text/plain", done.err().unwrap_or_default().as_bytes())
             }
             // Never a path from the page: only the file being edited.
             ("POST", "/reveal") if own => {
@@ -429,6 +442,8 @@ impl Hub {
             "file": self.options.file.display().to_string(),
             "text": *self.css.lock().unwrap(),
             "autostart": startup::is_on(),
+            "genie": genie::is_on(),
+            "genieLong": genie::long(),
             "accents": accents(),
             "update": self.about_updates(),
         });

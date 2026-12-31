@@ -21,7 +21,7 @@ const AREA: Path = &[("Grid", "MainMenu"), ("Grid", "MainContent"), ("Border", S
 const OWN_ICON: &str = "ChiselSearchIcon";
 
 /// The box of the field. Windows animates the look of its own, which covers any other.
-const OWN_FIELD: &str = "ChiselSearchField";
+pub const OWN_FIELD: &str = "ChiselSearchField";
 
 /// What Windows leaves around the field here: top, right, bottom, left.
 const AROUND: [f32; 4] = [16.0, 32.0, 10.0, 32.0];
@@ -118,13 +118,17 @@ impl State {
             }
             return out;
         }
+        // The shadow comes from a box of its own, with its own corners.
+        if name == "dropshadow" {
+            return self.echo(h, MENU).into_iter().filter(|d| map::casts_shadow(&d.name)).collect();
+        }
         if !matches!(&*name, SEARCH_AREA | OWN_ICON | OWN_FIELD | "TaskbarSearchBackground" | "SearchBoxControl" | "SearchTextBox" | "ContentElement" | "PlaceholderTextContentPresenter" | "SearchIconPlayer") {
             return vec![];
         }
         let find = |all: &[Decl], name: &str| all.iter().rfind(|d| d.name == name).cloned();
         let box_ = self.echo(h, FIELD);
         let field = Field::new(find(&box_, "height").as_ref(), find(&box_, "padding").as_ref());
-        let any = box_.first().map(|d| d.line);
+        let (any, width) = (box_.first().map(|d| d.line), find(&box_, "width"));
         let area = self.echo(h, AREA);
         let around = find(&area, "padding").and_then(|d| Some((map::edges(&d.value)?, d.line)));
         let mut out = vec![];
@@ -144,6 +148,7 @@ impl State {
                     // Windows shifts it to where the field of the menu was, as if ours were still in the usual place.
                     out.push(px("translate", "0px 0px".into(), line));
                 }
+                out.extend(width);
                 if let Some(([t, r, b, l], line)) = around {
                     // The border of the window is around it.
                     out.push(px("margin", format!("{}px {}px {b}px {}px", t + 1.0, r + 1.0, l + 1.0), line));
@@ -239,26 +244,35 @@ impl State {
             image.SetMargin(Thickness { left: 16.0, top: 0.0, right: 12.0, bottom: 0.0 }).ok()?;
             image
         } else if name == OWN_FIELD {
-            // Where the style says nothing it looks like the one it stands for.
-            let (field, windows) = (Border::new().ok()?, beside_it.cast::<Border>().ok()?);
-            _ = windows.Background().and_then(|b| field.SetBackground(&b));
-            _ = windows.BorderBrush().and_then(|b| field.SetBorderBrush(&b));
-            _ = windows.BorderThickness().and_then(|t| field.SetBorderThickness(t));
-            _ = windows.CornerRadius().and_then(|c| field.SetCornerRadius(c));
-            let field: FrameworkElement = field.cast().ok()?;
-            _ = beside_it.Margin().and_then(|m| field.SetMargin(m));
-            field
+            field_like(&beside_it)?
         } else {
             let strip: FrameworkElement = Border::new().ok()?.cast().ok()?;
             strip.SetVerticalAlignment(VerticalAlignment::Top).ok()?;
             strip.SetMargin(Thickness { left: 1.0, top: 1.0, right: 1.0, bottom: 0.0 }).ok()?;
             strip
         };
-        _ = Grid::GetRow(&beside_it).and_then(|n| Grid::SetRow(&new, n));
-        _ = Grid::GetColumnSpan(&beside_it).and_then(|n| Grid::SetColumnSpan(&new, n));
-        new.cast::<UIElement>().ok()?.SetIsHitTestVisible(false).ok()?;
+        stand_where(&new, &beside_it)?;
         self.put_in(name, panel, new, beside, 1)
     }
+}
+
+fn stand_where(new: &FrameworkElement, beside: &FrameworkElement) -> Option<()> {
+    _ = Grid::GetRow(beside).and_then(|n| Grid::SetRow(new, n));
+    _ = Grid::GetColumnSpan(beside).and_then(|n| Grid::SetColumnSpan(new, n));
+    new.cast::<UIElement>().ok()?.SetIsHitTestVisible(false).ok()
+}
+
+/// A box to stand for one of Windows'. Where the style says nothing it looks like it.
+pub fn field_like(windows: &FrameworkElement) -> Option<FrameworkElement> {
+    let (field, from) = (Border::new().ok()?, windows.cast::<Border>().ok()?);
+    _ = from.Background().and_then(|b| field.SetBackground(&b));
+    _ = from.BorderBrush().and_then(|b| field.SetBorderBrush(&b));
+    _ = from.BorderThickness().and_then(|t| field.SetBorderThickness(t));
+    _ = from.CornerRadius().and_then(|c| field.SetCornerRadius(c));
+    let field: FrameworkElement = field.cast().ok()?;
+    _ = windows.Margin().and_then(|m| field.SetMargin(m));
+    stand_where(&field, windows)?;
+    Some(field)
 }
 
 type Handle = InstanceHandle;

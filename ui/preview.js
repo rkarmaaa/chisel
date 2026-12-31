@@ -46,6 +46,7 @@ function draw(n, from, frame) {
     css += `background:${back};`;
   }
   if (glass && (glass.blur || glass.saturation !== 1)) css += `backdrop-filter:blur(${glass.blur}px) saturate(${glass.saturation});`;
+  if (n.shadow) css += `box-shadow:0 ${n.shadow / 4}px ${n.shadow / 2}px #0006;`;
   if (n.round) css += `border-radius:${n.round.map((c) => `${c}px`).join(' ')};`;
   // The closed menu waits outside its window, faded out by what is around it.
   const around = n.r[2] > frame[2] && n.r[3] > frame[3];

@@ -87,8 +87,8 @@ fn main() {
     std::fs::write(&path, out).unwrap();
     println!("cargo:rustc-link-arg-bins={}", path.display());
 
-    // Only updates and the editor need these: the light mode, which goes on all day, never loads them.
-    for dll in ["winhttp.dll", "bcrypt.dll"] {
+    // Only updates, the editor and the genie effect need these: the light mode, which goes on all day, never loads them.
+    for dll in ["winhttp.dll", "bcrypt.dll", "dwmapi.dll", "dcomp.dll"] {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
     }
     println!("cargo:rustc-link-arg-bins=delayimp.lib");

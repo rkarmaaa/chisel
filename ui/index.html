@@ -28,7 +28,7 @@
   <nav id="side" aria-label="Elementi della barra">
     <button id="pick" class="primary" aria-pressed="false" title="Ctrl+Shift+C" data-icon="target">Seleziona sulla barra</button>
     <p id="pick-help" hidden>Per aprire un menu tieni premuto <kbd>Ctrl</kbd> mentre clicchi, per esempio su Start o sulla freccia delle icone nascoste. Poi lascia il tasto e scegli.</p>
-    <button id="home-open" class="kind" data-icon="home"><span>Dashboard globale</span></button>
+    <button id="home-open" class="kind" data-icon="home"><span>Dashboard</span></button>
     <button id="vars-open" class="kind" data-icon="braces"><span>Variabili globali</span><small></small></button>
     <div id="kinds"></div>
     <details id="structure">
@@ -38,12 +38,20 @@
     </details>
   </nav>
 
-  <section id="home" class="page" aria-label="Dashboard globale" hidden>
+  <section id="home" class="page" aria-label="Dashboard" hidden>
     <div class="head">
-      <div><h2>Dashboard globale</h2><p>Parti da un tema e scegli che cosa vedere. Ogni modifica si vede subito e si annulla con Ctrl+Z.</p></div>
+      <div><h2>Dashboard</h2><p>Parti da un tema e scegli che cosa vedere. Ogni modifica si vede subito e si annulla con Ctrl+Z.</p></div>
     </div>
     <div class="line"><h3>Temi</h3><div class="fields"><div id="home-themes" class="cards"></div><button popovertarget="themes" data-icon="palette">Salva, importa o esporta</button></div></div>
     <div id="home-lines"></div>
+    <div class="line"><h3>Effetto Genio</h3><div class="fields" id="genie-fields">
+      <div>
+        <label class="field section"><input id="genie" type="checkbox"><i data-icon="genie"></i>Attivo quando riduci a icona</label>
+        <label id="genie-time">Durata <output id="genie-ms" for="genie-long">420 ms</output><input id="genie-long" type="range" min="100" max="1500" step="10" value="420"></label>
+        <p>La finestra scivola nel suo pulsante sulla barra. Finché è attivo, Windows non anima le finestre quando le ingrandisci o le chiudi.</p>
+      </div>
+      <button id="genie-drawing"><svg aria-hidden="true"></svg></button>
+    </div></div>
     <div class="line"><h3>Nel dettaglio</h3><div id="home-links" class="fields"></div></div>
   </section>
 

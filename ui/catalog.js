@@ -31,7 +31,7 @@ export const CATALOG = [
   ['Barra', [
     { name: 'Sfondo della barra', icon: 'bar', sel: '#BackgroundFill', show: ['fill', 'glass', 'look'], kids: [
       { name: 'Linea superiore', icon: 'line', sel: '#BackgroundStroke', show: ['fill', 'size', 'look'] },
-      { name: 'Anteprima delle finestre', icon: 'window', sel: '#HoverFlyoutBackground', show: ['border', 'look'], away: true },
+      { name: 'Anteprima delle finestre', icon: 'window', sel: '#HoverFlyoutBackground', show: ['border', 'shadow', 'look'], away: true },
     ] },
   ]],
   ['App', [
@@ -57,7 +57,7 @@ export const CATALOG = [
       { name: 'Simboli', icon: 'spark', sel: '#ControlCenterButton #InnerTextBlock', hide: ['place', 'move'], show: ['text', 'move', 'look'], states: TRAY, tray: true },
     ] },
     { name: 'Freccia icone nascoste', icon: 'chevron', sel: 'ChevronIconView', hide: ['padding'], show: ['text', 'fill', 'border', 'move', 'look'], states: TRAY, tray: true, kids: [
-      { name: 'Riquadro che si apre', icon: 'tray', sel: '#OverflowFlyoutBackgroundBorder', show: ['fill', 'glass', 'border', 'look'] },
+      { name: 'Riquadro che si apre', icon: 'tray', sel: '#OverflowFlyoutBackgroundBorder', show: ['fill', 'glass', 'border', 'shadow', 'look'] },
       { name: 'Icone', icon: 'image', sel: 'NotifyIconView', hide: ['padding'], show: ['fill', 'border', 'move', 'look'], states: TRAY, tray: true },
     ] },
     { name: 'Lingua della tastiera', icon: 'keyboard', sel: '#NonActivatableStack', show: ['text', 'look'] },
@@ -65,9 +65,9 @@ export const CATALOG = [
   ]],
   ['Menu Start', [
     { name: 'Opzioni generali', icon: 'gear', sel: 'StartMenu', show: ['menu', 'sections', 'text'], note: 'Valgono per tutto il menu' },
-    { name: 'Sfondo del menu', icon: 'bar', sel: 'StartMenu #AcrylicBorder', show: ['fill', 'glass', 'border', 'look'] },
+    { name: 'Sfondo del menu', icon: 'bar', sel: 'StartMenu #AcrylicBorder', show: ['fill', 'glass', 'border', 'shadow', 'look'], depth: 36 },
     { name: 'Contenitore della ricerca', icon: 'band', sel: 'StartMenu #SearchArea', hide: ['size', 'space', 'place'], show: ['fill', 'glass', 'border', 'padding', 'look'], kids: [
-      { name: 'Barra di ricerca', icon: 'search', sel: 'StartMenu #SearchBoxToggleButton #BorderElement', show: ['fill', 'border', 'size', 'padding', 'look'], usual: { padding: '7px 16px' } },
+      { name: 'Barra di ricerca', icon: 'search', sel: 'StartMenu #SearchBoxToggleButton #BorderElement', hide: ['space', 'place'], show: ['fill', 'border', 'size', 'padding', 'look'], usual: { padding: '7px 16px' }, twins: true },
       { name: 'Icona di ricerca', icon: 'spark', sel: 'StartMenu #SearchIconOn, StartMenu #SearchIconOff', hide: ['size'], show: ['image', 'icon', 'move', 'look'], symbols: true, twins: true },
       { name: 'Testo della ricerca', icon: 'text', sel: 'StartMenu #PlaceholderText', show: ['text', 'look'] },
     ] },
@@ -75,17 +75,21 @@ export const CATALOG = [
       { name: 'Sfondo del contenuto', icon: 'bar', sel: 'StartMenu #AcrylicOverlay', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'border', 'look'] },
       { name: 'Titoli delle sezioni', icon: 'text', sel: 'StartMenu #PinnedListHeaderText, StartMenu #TopLevelSuggestionsListHeaderText, StartMenu #AllListHeadingText', hide: ['size', 'padding'], show: ['text', 'space', 'look'], twins: true },
     ] },
-    { name: 'App fissate', icon: 'grid', sel: 'StartMenu #PinnedList', hide: ['size', 'padding', 'place', 'glass'], show: ['gap', 'space', 'look'], gap: '0px 0px', kids: [
+    { name: 'App fissate', icon: 'grid', sel: 'StartMenu #PinnedList', hide: ['size', 'padding', 'place', 'glass'], show: ['all', 'gap', 'space', 'look'], gap: '0px 0px', kids: [
       { name: 'Riquadri', icon: 'app', sel: 'StartMenu #PinnedList GridViewItem #ContentBorder', hide: ['size'], show: ['fill', 'border', 'look'] },
       { name: 'Icone', icon: 'image', sel: 'StartMenu #PinnedList #Logo', show: ['icon', 'move', 'look'] },
       { name: 'Nomi', icon: 'text', sel: 'StartMenu #PinnedList #DisplayName', show: ['text', 'look'] },
+      { name: 'Mostra o nascondi dettagli', icon: 'more', sel: 'StartMenu #ShowMorePinnedGrid Button', show: ['fill', 'border', 'text', 'look'] },
     ] },
-    { name: 'Consigliati', icon: 'clock', sel: 'StartMenu #TopLevelSuggestionsRoot', hide: ['size', 'padding', 'glass'], show: ['space', 'look'] },
+    { name: 'Consigliati', icon: 'clock', sel: 'StartMenu #TopLevelSuggestionsRoot', hide: ['size', 'padding', 'glass'], show: ['space', 'look'], kids: [
+      { name: 'Mostra tutto', icon: 'more', sel: 'StartMenu #ShowMoreSuggestionsButton', show: ['fill', 'border', 'text', 'look'] },
+    ] },
     { name: 'Cartelle', icon: 'folder', sel: 'StartMenu CategoryControl', hide: ['size', 'space', 'padding', 'glass'], show: ['gap', 'move', 'look'], gap: '12px 27px', columns: 4, kids: [
       { name: 'Riquadri', icon: 'app', sel: 'StartMenu CategoryControl > #RootGrid > Border', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'border', 'look'] },
       { name: 'Icone', icon: 'image', sel: 'StartMenu #AllAppsTileLogo', show: ['icon', 'move', 'look'] },
       { name: 'Nomi', icon: 'text', sel: 'StartMenu #SeeAllButtonLabelTextblock', show: ['text', 'look'] },
       { name: 'Visualizzazione', icon: 'gear', sel: 'StartMenu #ViewSelectionButton', show: ['fill', 'border', 'look'] },
+      { name: 'Cartella aperta', icon: 'window', sel: 'StartMenu #StartFolderModal > #Root > Border', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'border', 'shadow', 'look'], away: true },
     ] },
     { name: 'Contenitore in basso', icon: 'foot', sel: 'StartMenu #FooterArea', hide: ['size', 'space', 'place'], show: ['fill', 'glass', 'border', 'padding', 'look'], kids: [
       { name: 'Barra in basso', icon: 'line', sel: 'StartMenu #RootPanel', show: ['fill', 'border', 'size', 'padding', 'text', 'look'] },

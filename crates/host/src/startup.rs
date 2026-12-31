@@ -88,6 +88,7 @@ pub fn stop_when_asked() {
 
 /// Ends Chisel. The tap notices and puts the taskbar back.
 pub fn quit() -> ! {
+    crate::genie::stop();
     crate::tray::remove();
     std::process::exit(0)
 }

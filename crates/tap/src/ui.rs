@@ -150,3 +150,23 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         _ => unsafe { DefWindowProcW(hwnd, message, w, l) },
     }
 }
+
+/// Where on the screen a window goes when it is minimized: left, top, right, bottom. Windows itself asks the taskbar this
+/// way.
+pub fn button_of(window: isize) -> Option<[i32; 4]> {
+    #[repr(C)]
+    struct Info {
+        window: isize,
+        at: [i16; 8],
+    }
+    const HSHELL_GETMINRECT: usize = 5;
+    unsafe {
+        let inside = |of, class| FindWindowExW(of, std::ptr::null_mut(), class, PCWSTR::null());
+        let list = inside(inside(FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()), w!("ReBarWindow32")), w!("MSTaskSwWClass"));
+        let mut info = Info { window, at: [0; 8] };
+        let mut answer = 0;
+        SendMessageTimeoutW(list, RegisterWindowMessageW(w!("SHELLHOOK")), HSHELL_GETMINRECT, &raw mut info as isize, 2, 100, &mut answer);
+        let [left, top, right, bottom, ..] = info.at.map(i32::from);
+        (answer != 0 && right > left).then_some([left, top, right, bottom])
+    }
+}

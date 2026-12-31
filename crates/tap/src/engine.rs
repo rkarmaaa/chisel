@@ -3,7 +3,7 @@
 use crate::bindings::*;
 use crate::{E_FAIL, S_OK, Shared, guard, paint, scene, server, ui};
 use crate::picker::{self, Picker};
-use crate::search::Field;
+use crate::search::{Field, OWN_FIELD, field_like};
 use chisel_core::css::{self, Decl, Sheet, short_type};
 use chisel_core::map::{self, Prop, Value};
 use chisel_core::symbols;
@@ -39,6 +39,12 @@ fn is_button(ty: &str) -> bool {
 
 /// The strip behind the search box of the Start menu. Windows leaves it empty, so there is a box of ours to style.
 pub const SEARCH_AREA: &str = "SearchArea";
+/// The box of the search field, and of ours in its place.
+const FIELD: &str = "BorderElement";
+/// What has the shadow of the menu. The background lies elsewhere.
+const MENU_SHADOW: &str = "StartDropShadow";
+/// The pinned apps, with the room Windows leaves them: two rows, or all.
+const PINNED: &str = "StartMenuPinnedList";
 /// The same for the bar at the bottom of the menu.
 pub const FOOTER_AREA: &str = "FooterArea";
 /// Around that bar, and how tall it is.
@@ -66,6 +72,8 @@ const FOLDER: f32 = 156.0;
 const FOLDER_PADDING: f32 = 10.0;
 const FOLDER_GAP: (f32, f32) = (12.0, 27.0);
 const FOLDER_COLUMNS: usize = 4;
+/// The height of what is as tall as what it holds.
+const FIT: &str = "fit-content";
 /// What is left free beside the folders, so that they end where the button above them does.
 const FOLDERS_BESIDE: f32 = 117.0;
 
@@ -312,6 +320,7 @@ enum Original {
     Null,
     Fade(Option<BrushTransition>),
     Transform(Option<Transform>, Point),
+    Depth(Shadow, windows_numerics::Vector3),
 }
 
 /// How a property is addressed: its number and declared type.
@@ -485,6 +494,8 @@ impl State {
                         name = MARK.into();
                     } else if name.starts_with(OWN_ROW) {
                         name = MARKS.into();
+                    } else if name == OWN_FIELD && self.start_menu {
+                        name = FIELD.into();
                     }
                     if let Some(p) = self.nodes.get_mut(&parent) {
                         p.children.retain(|c| *c != handle);
@@ -543,7 +554,7 @@ impl State {
         self.leaving.extend(self.marks.remove(&handle).map(|m| (m.panel, m.holder)));
         if let Some(n) = self.nodes.get(&handle) {
             let name = n.name.clone();
-            self.added.remove(&*name);
+            self.added.remove(if &*name == FIELD { OWN_FIELD } else { &*name });
         }
         if let Some(n) = self.nodes.remove(&handle) {
             for c in n.children {
@@ -574,7 +585,7 @@ impl State {
             // How many apps are pinned decides how tall their list is.
             if self.start_menu {
                 // The list of the folders comes before them, and is only known by them.
-                for list in [self.named("StartMenuPinnedList"), self.named("AllListHeading"), self.folder_list()].into_iter().flatten() {
+                for list in [self.named(PINNED), self.named("AllListHeading"), self.folder_list()].into_iter().flatten() {
                     self.style(list);
                 }
             }
@@ -749,6 +760,10 @@ impl State {
                     scene::describe(self, h, &mut all);
                 }
                 server::emit(json!({ "t": "scene", "roots": all }));
+            }
+            "where" => {
+                let window = m["window"].as_i64().unwrap_or(0);
+                server::emit(json!({ "t": "where", "r": ui::button_of(window as isize) }));
             }
             "pick" => self.pick(m["on"].as_bool().unwrap_or(false)),
             "highlight" => {
@@ -945,6 +960,30 @@ impl State {
             let around = ["AcrylicOverlay", beside].map(|name| self.named(name));
             self.dirty.extend(around.into_iter().flatten());
         }
+        self.fit_field();
+    }
+
+    /// The box of the search field as Windows made it. Ours comes before it.
+    fn windows_field(&self) -> Option<Handle> {
+        let one = self.nodes.iter().find(|(h, n)| &*n.name == FIELD && self.in_field(**h))?;
+        self.children(one.1.parent).iter().copied().rfind(|h| self.name_of(*h) == FIELD)
+    }
+
+    /// Windows holds the look of the search box with an animation that never ends, over any other. So as soon as the style
+    /// has something to say of it, one of ours takes its place.
+    fn fit_field(&mut self) -> Option<()> {
+        let field = self.windows_field()?;
+        let wanted = self.sheet.cascade(&View(self, field, States::All)).iter().any(|d| map::is_box(&d.name));
+        if self.added.contains_key(OWN_FIELD) != wanted {
+            self.take_out(OWN_FIELD);
+            if wanted {
+                let panel: Panel = self.element(self.nodes.get(&field)?.parent)?;
+                let new = field_like(&self.element(field)?)?;
+                self.put_in(OWN_FIELD, panel, new, field, 0)?;
+            }
+            self.dirty.insert(field);
+        }
+        Some(())
     }
 
     fn insert_area(&mut self, name: &'static str, row: Handle, room: [f32; 4]) -> windows_core::Result<()> {
@@ -1034,7 +1073,13 @@ impl State {
             }
         };
         match (&*name, &*ty) {
-            ("PinnedList", _) => decls.retain(|d| d.name != "gap"),
+            ("PinnedList", _) => decls.retain(|d| d.name != "gap" && (d.name != "height" || d.value != FIT)),
+            // With all of them there already, it would do nothing.
+            ("ShowMorePinnedGrid", _) => {
+                let list = self.named("PinnedList")?;
+                let all = self.said(list, "height").filter(|d| d.value == FIT)?;
+                give(px("display", "none".into(), all.line));
+            }
             (_, "CategoryControl") => decls.retain(|d| d.name != "gap" && (d.name != "grid-template-columns" || map::columns(&d.value).is_none())),
             ("SearchBoxToggleButton", _) => {
                 let area = self.named(SEARCH_AREA)?;
@@ -1044,13 +1089,16 @@ impl State {
                 if let Some(f) = self.field() {
                     give(px("height", format!("{}px", f.height), f.line));
                 }
+                if let Some(d) = self.windows_field().and_then(|box_| self.said(box_, "width")) {
+                    give(d);
+                }
                 let d = self.said(area, "padding")?;
                 let [t, r, b, l] = map::edges(&d.value)?;
                 // It is centered in the strip, and Windows has moved both of its ends already.
                 give(px("margin", format!("{t}px {}px {b}px {}px", r - STRIP[1] + 4.0, l - STRIP[3]), d.line));
             }
-            // The height is the one of the button around it, or the two would part.
-            ("BorderElement", _) if self.in_field(h) => decls.retain(|d| d.name != "height"),
+            // Its size is the one of the button around it, or the two would part.
+            (FIELD, _) if self.in_field(h) => decls.retain(|d| !matches!(&*d.name, "width" | "height")),
             ("SearchIconOn" | "SearchIconOff", _) => {
                 let f = self.field()?;
                 give(px("margin", format!("{}px 12px 0px {}px", f.lower(), f.padding[3]), f.line));
@@ -1143,16 +1191,27 @@ impl State {
                     }
                 }
             }
-            ("StartMenuPinnedList", _) => {
+            (PINNED, _) => {
                 if let Some(line) = self.named("PinnedList").and_then(|list| self.hidden(list)) {
                     give(px("display", "none".into(), line));
                 }
                 // Windows counts the rows with its own tiles, and would leave one empty.
-                let (room, _, line) = self.room(62.0)?;
                 let list = self.nodes.iter().find(|(l, n)| &*n.name == "PinnedList" && self.ancestors(**l).any(|a| a == h)).map(|(l, _)| *l)?;
-                let count = self.nodes.iter().filter(|(i, n)| short_type(&n.ty) == "GridViewItem" && self.pinned(**i) == Some(list)).count();
-                let rows = count.div_ceil((room / TILE.0).floor().max(1.0) as usize).max(1);
-                give(px("max-height", format!("{}px", rows as f32 * TILE.1), line));
+                let all = self.said(list, "height").filter(|d| d.value == FIT);
+                let less = self.room(62.0);
+                let menu = self.named("MainMenu")?;
+                if all.is_some() {
+                    self.tell_when_sized(menu);
+                }
+                let room = less.map_or_else(|| self.size_now(menu).map(|s| s.0 - 62.0), |l| Some(l.0)).filter(|r| *r > TILE.0)?;
+                // Not the elements: Windows keeps some around after their app is gone.
+                let count = self.element::<IItemsControl>(list)?.Items().ok()?.Size().ok()? as usize;
+                let rows = count.div_ceil((room / TILE.0).floor() as usize).max(1);
+                let height = format!("{}px", rows as f32 * TILE.1);
+                if let Some(d) = all {
+                    give(px("height", height.clone(), d.line));
+                }
+                give(px("max-height", height, less?.2));
             }
             (n, _) if n.starts_with("RecommendedItemRoot") => {
                 let (room, lost, line) = self.room(54.0)?;
@@ -1259,7 +1318,7 @@ impl State {
 
     /// The search field as the style wants it.
     fn field(&mut self) -> Option<Field> {
-        let h = self.nodes.iter().find(|(h, n)| &*n.name == "BorderElement" && self.in_field(**h)).map(|(h, _)| *h)?;
+        let h = self.windows_field()?;
         let (height, padding) = (self.said(h, "height"), self.said(h, "padding"));
         Field::new(height.as_ref(), padding.as_ref())
     }
@@ -1735,7 +1794,20 @@ impl State {
                     if &*node.name == "HoverFlyoutBackground" {
                         usual.extend(self.bar_line());
                     }
+                    if &*node.name == MENU_SHADOW
+                        && let Some(menu) = self.named("AcrylicBorder")
+                    {
+                        // The shadow has the corners of its own box, and goes with the background it is of.
+                        usual.extend(of(menu).filter(|d| map::casts_shadow(&d.name)));
+                    }
                     parts.extend(own);
+                    if &*node.name == "AcrylicBorder" {
+                        parts.retain(|d| d.name != "shadow");
+                    }
+                    if &*node.name == FIELD && self.added.contains_key(OWN_FIELD) && self.windows_field() == Some(h) {
+                        hidden = Some(Decl { name: "opacity".into(), value: "0".into(), important: true, ..Decl::default() });
+                        parts.retain(|d| !map::is_box(&d.name) && d.name != "transition");
+                    }
                     // The preview of the windows has a background like the one of the bar, but not its size.
                     if matches!(&*node.name, "BackgroundFill" | "BackgroundStroke") && self.ancestors(h).any(|a| self.name_of(a) == "HoverFlyoutBackground") {
                         parts.retain(|d| d.name.starts_with("background") || matches!(&*d.name, "backdrop-filter" | "grain" | "opacity" | "transition"));
@@ -1838,7 +1910,7 @@ impl State {
             MARK => &["Width"],
             "MainMenu" => &["Width"],
             "FrameRoot" => &["MaxHeight"],
-            "MaxHeightEnforcer" => &["Height"],
+            "MaxHeightEnforcer" | PINNED => &["Height"],
             _ => &[],
         };
         if self.search && self.name_of(h) == "SearchBoxControl" {
@@ -2062,6 +2134,8 @@ impl State {
             } else {
                 Original::Unset
             }
+        } else if let Value::Depth(z) = p.value {
+            self.depth(h, z).map_err(|_| format!("{ty} non ha un'ombra in Windows"))?
         } else if p.name.starts_with('@') {
             self.transform(h, &p.value).map_err(|e| format!("{ty} non può essere trasformato: {}", e.message()))?
         } else {
@@ -2137,6 +2211,8 @@ impl State {
         if name.starts_with('@') {
             if let Original::Fade(old) = a.original {
                 _ = self.set_background_transition(h, old.as_ref());
+            } else if let Original::Depth(shadow, at) = &a.original {
+                _ = self.set_depth(h, Some(shadow), *at);
             } else if let (Original::Transform(old, origin), Some(e)) = (a.original, self.element::<UIElement>(h)) {
                 _ = e.SetRenderTransform(old.as_ref());
                 _ = e.SetRenderTransformOrigin(origin);
@@ -2224,6 +2300,26 @@ impl State {
             play(&new.cast()?, &changes, t.motion)?;
         }
         Ok(original)
+    }
+
+    /// The higher an element lies, the larger the shadow Windows gives it.
+    fn depth(&self, h: Handle, z: f32) -> windows_core::Result<Original> {
+        let (shadow, at) = match self.nodes.get(&h).and_then(|n| n.applied.get(map::SHADOW)) {
+            Some(Applied { original: Original::Depth(shadow, at), .. }) => (shadow.clone(), *at),
+            _ => self.shadow_of(h).ok_or(E_FAIL)?,
+        };
+        self.set_depth(h, (z > 0.0).then_some(&shadow), windows_numerics::Vector3 { z, ..at })?;
+        Ok(Original::Depth(shadow, at))
+    }
+
+    fn set_depth(&self, h: Handle, shadow: Option<&Shadow>, at: windows_numerics::Vector3) -> windows_core::Result<()> {
+        self.element::<IUIElement10>(h).ok_or(E_FAIL)?.SetShadow(shadow)?;
+        self.element::<IUIElement9>(h).ok_or(E_FAIL)?.SetTranslation(at)
+    }
+
+    /// The shadow Windows gives an element, if any, and where it lies.
+    pub fn shadow_of(&self, h: Handle) -> Option<(Shadow, windows_numerics::Vector3)> {
+        Some((self.element::<IUIElement10>(h)?.Shadow().ok()?, self.element::<IUIElement9>(h)?.Translation().ok()?))
     }
 
     /// Lets XAML itself change a background little by little, at its own even pace. Elements

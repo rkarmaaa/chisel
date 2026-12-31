@@ -4,6 +4,7 @@
 mod accent;
 #[allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code, clippy::all)]
 mod bindings;
+mod genie;
 mod link;
 mod pictures;
 mod server;
@@ -38,7 +39,11 @@ const PORT: u16 = 7411;
 const STARTER: &str = include_str!("../../../ui/starter.css");
 
 fn main() {
-    unsafe { _ = bindings::AttachConsole(u32::MAX) };
+    unsafe {
+        _ = bindings::AttachConsole(u32::MAX);
+        // Per monitor, version 2. Without it Windows stretches the menu of the icon, and blurs it.
+        _ = bindings::SetProcessDpiAwarenessContext(-4isize as _);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or_default();
     let result = match args.first().map(String::as_str) {
@@ -65,6 +70,7 @@ fn main() {
             let text = HSTRING::from(&e);
             unsafe { bindings::MessageBoxW(std::ptr::null_mut(), PCWSTR(text.as_ptr()), w!("Chisel"), 0x10) };
         }
+        genie::stop();
         std::process::exit(1);
     }
 }
@@ -147,6 +153,8 @@ fn run(args: &[String]) -> Result<(), String> {
     if custom.is_none() {
         std::thread::spawn(look_for_updates);
     }
+    let taskbar = bar.clone();
+    genie::start(move |message| taskbar.send(message));
     let resume = apply.clone();
     tray::start(move |c| match c {
         tray::Command::Pause => resume(),
@@ -194,7 +202,7 @@ fn hold(link: &Link, apply: impl Fn(), why_paused: &str) -> String {
             since = Instant::now();
             apply();
         };
-        match link.hold(ready, |_| {}) {
+        match link.hold(ready, |line| _ = genie::hear(line)) {
             Ok(()) => {
                 // If it keeps closing just after getting the style, the style may be why.
                 short = if since.elapsed() < Duration::from_secs(60) { short + 1 } else { 0 };

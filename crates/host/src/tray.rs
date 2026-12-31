@@ -4,7 +4,7 @@ use crate::bindings::*;
 use crate::{accent, startup, update};
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use windows_core::{HSTRING, PCWSTR, w};
+use windows_core::{HSTRING, PCSTR, PCWSTR, w};
 
 pub enum Command {
     Edit,
@@ -127,8 +127,39 @@ fn act(c: Command) {
     }
 }
 
+/// Whether the taskbar is light.
+fn is_light() -> bool {
+    const RRF_RT_REG_DWORD: u32 = 0x10;
+    let (mut light, mut size) = (1u32, 4u32);
+    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let user = 0x8000_0001_u32 as i32 as isize as HKEY;
+    unsafe { RegGetValueW(user, key, w!("SystemUsesLightTheme"), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut light).cast(), &mut size) };
+    light != 0
+}
+
+/// Menus are light unless a program says otherwise, with two functions that Windows has only by number. Where they are
+/// missing the menu stays light.
+unsafe fn follow_theme() {
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
+    const SET_PREFERRED_APP_MODE: usize = 135;
+    const FLUSH_MENU_THEMES: usize = 136;
+    const FORCE_DARK: i32 = 2;
+    const FORCE_LIGHT: i32 = 3;
+    unsafe {
+        let theme = LoadLibraryExW(w!("uxtheme.dll"), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        let find = |number: usize| GetProcAddress(theme, PCSTR(number as _));
+        if let (false, Some(prefer), Some(flush)) = (theme.is_null(), find(SET_PREFERRED_APP_MODE), find(FLUSH_MENU_THEMES)) {
+            let prefer: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(prefer);
+            let flush: unsafe extern "system" fn() = std::mem::transmute(flush);
+            prefer(if is_light() { FORCE_LIGHT } else { FORCE_DARK });
+            flush();
+        }
+    }
+}
+
 unsafe fn menu(hwnd: HWND) {
     unsafe {
+        follow_theme();
         let menu = CreatePopupMenu();
         let item = |id: usize, text: &str, checked: bool| {
             let text = HSTRING::from(text);

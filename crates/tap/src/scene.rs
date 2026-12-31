@@ -147,6 +147,11 @@ pub fn describe(s: &State, h: Handle, out: &mut Vec<Json>) {
     if let Some(b) = back.filter(|b| !b.ends_with("00") || b.len() != 9) {
         j["back"] = json!(b);
     }
+    // The shadow of the menu belongs to a box that shows nothing else.
+    let casts = if s.name_of(h) == "AcrylicBorder" { s.named("StartDropShadow") } else { Some(h) };
+    if let Some((_, at)) = casts.and_then(|h| s.shadow_of(h)).filter(|(_, at)| at.z > 0.0) {
+        j["shadow"] = json!(at.z);
+    }
     let draws = j.as_object().is_some_and(|o| !o.is_empty());
     let clips = s.type_of(h) == "ScrollContentPresenter";
     if !draws && !clips && opacity == 1.0 {

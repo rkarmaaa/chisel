@@ -34,6 +34,17 @@ The editor opens in your browser. Its interface is in Italian for now.
 The Start menu closes when you click elsewhere, so the editor draws a live preview of it. You can click that too.
 For the apps on the taskbar it draws one in every state: open, in front, with several windows, loading.
 
+### Genie effect
+
+Minimize a window and it pours into its button on the taskbar, as on a Mac. Turn on *Effetto Genio* in the dashboard, where
+a drawing shows it in motion, and choose how long it takes: from 100 to 1500 ms, in steps of 10.
+
+It is off to begin with, and light: the graphics card moves the picture and nothing runs until you minimize a window. While
+it is on, Windows doesn't animate windows when you maximize or close them. Programs that run as administrator keep Windows'
+own animation, and so does everything if you have turned off animations in Windows.
+
+### Everyday use
+
 Chisel's icon beside the clock reopens the editor or pauses your style. To have the style at every start of the PC, turn
 on *Avvia con Windows* in the settings.
 

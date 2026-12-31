@@ -42,6 +42,8 @@ const TAP: &[&str] = &[
     "Windows.UI.Xaml.Controls.IStackPanel4",
     "Windows.UI.Xaml.Controls.Orientation",
     "Windows.UI.Xaml.Controls.IControl",
+    "Windows.UI.Xaml.Controls.IItemsControl",
+    "Windows.UI.Xaml.Controls.ItemCollection",
     "Windows.UI.Xaml.Media.Animation.Storyboard",
     "Windows.UI.Xaml.Media.Animation.Timeline",
     "Windows.UI.Xaml.Media.Animation.TimelineCollection",
@@ -99,7 +101,7 @@ const TAP: &[&str] = &[
     "ShowWindow", "SetWindowPos", "SetLayeredWindowAttributes", "GetWindowRect", "GetClientRect", "ClientToScreen",
     "FindWindowW", "FindWindowExW", "GetWindowThreadProcessId", "IsWindow", "IsWindowVisible",
     "GetAsyncKeyState", "SetWindowLongPtrW", "GWL_EXSTYLE",
-    "LoadCursorW", "SetForegroundWindow", "SetFocus", "SetTimer", "KillTimer", "GetDpiForWindow",
+    "LoadCursorW", "RegisterWindowMessageW", "SetForegroundWindow", "SetFocus", "SetTimer", "KillTimer", "GetDpiForWindow",
     "CreateSolidBrush", "OutputDebugStringW", "GetStockObject",
     // Constants
     "S_OK", "E_POINTER", "E_NOTIMPL", "E_FAIL", "E_BOUNDS", "E_INVALIDARG", "CLASS_E_CLASSNOTAVAILABLE", "CLASS_E_NOAGGREGATION",
@@ -112,7 +114,7 @@ const CORE: &[&str] = &[
 ];
 
 const HOST: &[&str] = &[
-    "LoadLibraryExW", "GetProcAddress", "FindWindowExW", "GetWindowThreadProcessId", "OpenProcess", "QueryFullProcessImageNameW",
+    "LoadLibraryExW", "GetProcAddress", "SetProcessDpiAwarenessContext", "FindWindowExW", "GetWindowThreadProcessId", "OpenProcess", "QueryFullProcessImageNameW",
     "WaitForSingleObject", "CloseHandle", "CoInitializeEx", "ShellExecuteW", "CreateEventW", "SetEvent",
     "AttachConsole", "FreeConsole", "MessageBoxW", "RegSetKeyValueW", "RegGetValueW", "RegDeleteKeyValueW",
     "Shell_NotifyIconW", "NIM_ADD", "NIM_MODIFY", "NIM_DELETE", "NIF_MESSAGE", "NIF_ICON", "NIF_TIP", "NIF_INFO",
@@ -125,6 +127,15 @@ const HOST: &[&str] = &[
     // Icons of apps, for the preview of the Start menu
     "SHCreateItemFromParsingName", "IShellItem", "IEnumShellItems", "IShellItemImageFactory", "BHID_EnumItems", "SIGDN_NORMALDISPLAY",
     "SIGDN_PARENTRELATIVEPARSING", "SIIGBF_ICONONLY", "GetDIBits", "GetObjectW", "BITMAP", "CreateCompatibleDC", "DeleteDC", "DeleteObject", "CoTaskMemFree",
+    // The genie effect
+    "SetWinEventHook", "UnhookWinEvent", "EnumWindows", "GetWindowPlacement", "SystemParametersInfoW", "MonitorFromRect", "GetMonitorInfoW", "GetSystemMetrics",
+    "SM_XVIRTUALSCREEN", "SM_YVIRTUALSCREEN", "SM_CXVIRTUALSCREEN", "SM_CYVIRTUALSCREEN", "GetWindowLongPtrW", "GWL_STYLE", "IsWindow", "IsWindowVisible", "IsIconic",
+    "SetTimer", "KillTimer", "GetTickCount", "GetCurrentThreadId", "PostThreadMessageW", "ShowWindow", "SW_HIDE", "SetWindowPos", "HWND_TOPMOST", "SWP_NOACTIVATE", "SWP_SHOWWINDOW", "DestroyWindow",
+    "WS_POPUP", "WS_EX_NOREDIRECTIONBITMAP", "WS_EX_LAYERED", "WS_EX_TRANSPARENT", "WS_EX_TOOLWINDOW", "WS_EX_NOACTIVATE", "WS_EX_TOPMOST",
+    "DwmSetWindowAttribute", "DwmGetWindowAttribute", "DWMWA_TRANSITIONS_FORCEDISABLED", "DWMWA_EXTENDED_FRAME_BOUNDS", "DwmFlush",
+    "DwmUnregisterThumbnail", "HTHUMBNAIL", "DWM_THUMBNAIL_PROPERTIES",
+    "DCompositionCreateDevice2", "IDCompositionDevice2", "IDCompositionDesktopDevice", "IDCompositionVisual", "IDCompositionTarget", "IDCompositionVisual2", "IDCompositionMatrixTransform3D", "DCOMPOSITION_BORDER_MODE_HARD",
+    "DWM_TNP_RECTDESTINATION", "DWM_TNP_RECTSOURCE", "DWM_TNP_OPACITY", "DWM_TNP_VISIBLE",
     // Updates
     "WinHttpOpen", "WinHttpConnect", "WinHttpOpenRequest", "WinHttpSendRequest", "WinHttpReceiveResponse", "WinHttpQueryHeaders",
     "WinHttpReadData", "WinHttpCloseHandle", "WinHttpSetTimeouts", "WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY", "WINHTTP_FLAG_SECURE",

@@ -97,6 +97,9 @@ StartMenu CategoryControl {                         /* the folders, always as wi
 }
 ```
 
+`StartMenu #PinnedList { height: fit-content; }` always shows every pinned app, and takes away the button that shows more or
+less of them. That button is `StartMenu #ShowMorePinnedGrid Button`.
+
 The preview of an app's windows, `#HoverFlyoutBackground`, takes the background of the bar (`#BackgroundFill`) and, as its
 border, the line above it (`#BackgroundStroke`). A `border-color` of its own wins.
 
@@ -121,6 +124,9 @@ the states of the same element, unless those are `!important` too.
 
 - **Background:** `background` (color, `linear-gradient()`, `url()`), `backdrop-filter` (`blur()`, `saturate()`), `grain` from 0 to 1
 - **Border:** `border`, `border-color`, `border-width`, `border-radius`
+- **Shadow:** `shadow: 48px`, `shadow: none`, only where Windows has one: the background of the Start menu, an open folder, the
+  hidden icons and the preview of the windows. The number is how high the element lies: 32px or 36px is the usual. The shape
+  follows `border-radius`; Windows decides the color.
 - **Text:** `color`, `font-family`, `font-size`, `line-height` (`1.4`, `20px`, `normal`), `font-weight`, `font-style`, `letter-spacing`, `text-align`
 - **Size and space:** `width`, `height`, `min-*`, `max-*`, `margin`, `padding`, `gap`
 - **Marks of an open app:** `count` (`1`, `windows`, `windows 8`), only for `#RunningIndicator`

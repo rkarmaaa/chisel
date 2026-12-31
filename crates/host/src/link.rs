@@ -21,7 +21,7 @@ impl Link {
         match target {
             Target::Taskbar => true,
             Target::Start => css.contains("StartMenu"),
-            Target::Search => css.contains("StartMenu") && ["#SearchArea", "#SearchBoxToggleButton", "#SearchIcon", "#PlaceholderText"].iter().any(|n| css.contains(n)),
+            Target::Search => css.contains("StartMenu") && ["#AcrylicBorder", "#SearchArea", "#SearchBoxToggleButton", "#SearchIcon", "#PlaceholderText"].iter().any(|n| css.contains(n)),
         }
     }
 
