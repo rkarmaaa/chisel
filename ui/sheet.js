@@ -11,6 +11,13 @@ const IMPORTANT = /\s*!\s*important$/i;
 
 /** Every rule with the positions of its parts. A value comes without its `!important`, which is told apart. */
 export function rules(text) {
+  // Every field asks for them at every key typed. Nobody changes what comes out.
+  if (last.text !== text) last = { text, rules: read(text) };
+  return last.rules;
+}
+let last = {};
+
+function read(text) {
   const flat = blank(text);
   const out = [];
   let at = 0;

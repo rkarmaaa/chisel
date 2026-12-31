@@ -51,6 +51,7 @@ const FOLDER_COLUMNS: usize = 4;
 const FOLDERS_BESIDE: f32 = 117.0;
 
 /// The folders of the Start menu, as a grid that fills the menu.
+#[derive(Clone, Copy)]
 struct Folders {
     rows: f32,
     gap: f32,
@@ -272,6 +273,8 @@ pub struct State {
     start_menu: bool,
     /// The row the search strip is in, with the height Windows gives it.
     strip_row: Option<(RowDefinition, GridLength)>,
+    /// The same for every part of every folder, so worked out once for each pass.
+    folders: Option<Option<Folders>>,
     /// How big Windows makes each element, known while the sheet has lengths relative to it.
     natural: HashMap<Handle, (f32, f32)>,
     /// Elements to hear from when their size changes: windows, and what has no size yet.
@@ -346,6 +349,7 @@ impl State {
             search_area: None,
             start_menu: false,
             strip_row: None,
+            folders: None,
             natural: HashMap::new(),
             sized: HashMap::new(),
             dirty: HashSet::new(),
@@ -357,6 +361,7 @@ impl State {
     // ---- Tree -------------------------------------------------------------------------
 
     fn drain(&mut self) {
+        self.folders = None;
         while let Some(c) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
             match c {
                 Change::Add { handle, parent, index, ty, name } => {
@@ -419,6 +424,7 @@ impl State {
     }
 
     pub fn settle(&mut self) {
+        self.folders = None;
         self.settling = false;
         if self.start_menu {
             self.add_search_area();
@@ -598,6 +604,7 @@ impl State {
     fn load(&mut self, text: &str, start_menu: bool) {
         let start = std::time::Instant::now();
         self.sheet = css::parse(text);
+        self.folders = None;
         self.sheet.keep(start_menu);
         self.start_menu = start_menu;
         if start_menu {
@@ -940,6 +947,15 @@ impl State {
 
     /// How the style wants the folders. None when it says nothing, and Windows' own sizes stay.
     fn folders(&mut self, folder: Handle) -> Option<Folders> {
+        if let Some(known) = self.folders {
+            return known;
+        }
+        let found = self.lay_folders(folder);
+        self.folders = Some(found);
+        found
+    }
+
+    fn lay_folders(&mut self, folder: Handle) -> Option<Folders> {
         let gap = self.gap(folder);
         let columns = self.said(folder, "grid-template-columns").and_then(|d| Some((map::columns(&d.value)?, d.line)));
         let taken = self.room(FOLDERS_BESIDE);
