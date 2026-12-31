@@ -2109,7 +2109,7 @@ function drawUpdate(m) {
   $('upgrade').hidden = !m.newer;
   $('upgrade').lastElementChild.textContent = `Aggiorna a ${m.newer}`;
   $('version').firstElementChild.textContent = m.newer ? `Hai la versione ${m.version}` : `Versione ${m.version}`;
-  $('check-update').textContent = m.newer ? `Aggiorna a ${m.newer}` : 'Controlla ora';
+  $('check-update').lastElementChild.textContent = m.newer ? `Aggiorna a ${m.newer}` : 'Verifica aggiornamenti';
 }
 async function askUpdate(what) {
   const r = await post(`/update/${what}`);
@@ -2130,8 +2130,10 @@ $('upgrade').onclick = upgrade;
 $('check-update').onclick = async () => {
   if (about.newer) return upgrade();
   $('check-update').disabled = true;
+  $('version').firstElementChild.textContent = 'Verifico…';
   const m = await askUpdate('check');
   $('check-update').disabled = false;
+  if (!m) drawUpdate(about);
   if (m && !m.newer) $('version').firstElementChild.textContent = `Versione ${m.version}, la più recente`;
 };
 $('auto-update').onchange = async () => {

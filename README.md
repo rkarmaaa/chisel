@@ -39,7 +39,8 @@ on *Avvia con Windows* in the settings.
 
 Once a day, when it starts, Chisel asks GitHub whether there is a new version, checks that the installer is the published
 one and installs it while the editor is closed. In the editor you choose when. It sends nothing about you or your PC, and
-you can turn it off in the settings.
+you can turn it off in the settings. *Verifica aggiornamenti*, there and in the menu of the icon beside the clock, looks
+right away.
 
 ## Themes
 

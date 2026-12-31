@@ -52,7 +52,7 @@ fn main() {
             Ok(())
         }
         Some("autostart") => autostart(rest),
-        Some("update") => update::run_quietly(),
+        Some("update") => update::command(rest.first().map(String::as_str)),
         _ => {
             println!("{HELP}");
             Ok(())
@@ -154,6 +154,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 resume();
             }
         }
+        tray::Command::Check => update::ask(|| update::elsewhere("check")),
+        tray::Command::Update => update::accept(|| update::elsewhere("install")),
         // The editor asks this process to leave once it is up.
         tray::Command::Edit => {
             let mut editor = std::process::Command::new(std::env::current_exe().unwrap_or_default());

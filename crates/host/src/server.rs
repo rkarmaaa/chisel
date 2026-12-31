@@ -110,6 +110,17 @@ pub fn run(options: Options) -> Result<(), String> {
     tray::start(move |c| match c {
         tray::Command::Edit => show(),
         tray::Command::Pause => paused.send_css(),
+        tray::Command::Check => {
+            let hub = paused.clone();
+            update::ask(move || hub.find_update());
+        }
+        tray::Command::Update => {
+            let hub = paused.clone();
+            update::accept(move || {
+                hub.find_update()?;
+                hub.update("install")
+            });
+        }
         tray::Command::Accent => {
             paused.broadcast(&json!({ "t": "accent", "colors": accents() }).to_string());
             paused.send_css();

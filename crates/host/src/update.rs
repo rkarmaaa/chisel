@@ -2,10 +2,11 @@
 //! runs `chisel update`, a process of its own that leaves as soon as it is done.
 
 use crate::bindings::*;
-use crate::startup;
+use crate::{startup, tray};
 use serde_json::{Value, json};
 use std::ffi::c_void;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows_core::{HSTRING, PCWSTR, w};
 
@@ -59,7 +60,12 @@ fn now() -> u64 {
 pub fn is_due() -> bool {
     let m = memory();
     let last = m["checked"].as_u64().unwrap_or(0);
-    now().abs_diff(last) > DAY || m["latest"].as_str().is_some_and(|v| is_newer(v, VERSION))
+    now().abs_diff(last) > DAY || waiting().is_some()
+}
+
+/// A newer version that was seen the last time anybody looked.
+pub fn waiting() -> Option<String> {
+    memory()["latest"].as_str().filter(|v| is_newer(v, VERSION)).map(Into::into)
 }
 
 /// Only a copy that the installer put there can be replaced by it.
@@ -144,6 +150,64 @@ pub fn run_quietly() -> Result<(), String> {
     }
     remember("tried", json!(release.version))?;
     install(&release, "run")
+}
+
+// ---- Asked from the icon beside the clock --------------------------------------------------
+
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Looks for a new version in the background, and says beside the clock what came of it.
+pub fn ask(check: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    in_background(move || {
+        check()?;
+        match waiting() {
+            Some(v) => tray::tell(&format!("Chisel {v} è disponibile"), "Fai clic qui per aggiornare.", true),
+            None => tray::tell("Chisel è aggiornato", &format!("Hai la {VERSION}, la versione più recente."), false),
+        }
+        Ok(())
+    });
+}
+
+/// Installs the new version, or shows where it is to a copy that can't be replaced.
+pub fn accept(install: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    if !is_installed() {
+        let none = PCWSTR::null();
+        unsafe { ShellExecuteW(std::ptr::null_mut(), w!("open"), w!("https://github.com/rkarmaaa/chisel/releases/latest"), none, none, 1) };
+        return;
+    }
+    in_background(move || {
+        tray::tell("Aggiorno Chisel", "La barra torna com'era per qualche secondo.", false);
+        install()
+    });
+}
+
+fn in_background(work: impl FnOnce() -> Result<(), String> + Send + 'static) {
+    if BUSY.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    std::thread::spawn(move || {
+        if let Err(why) = work() {
+            tray::tell("Aggiornamento non riuscito", &why, false);
+        }
+        BUSY.store(false, Ordering::Release);
+    });
+}
+
+/// `chisel update check` and `chisel update install`: the light mode has another process do it, so that nothing of it
+/// stays in memory.
+pub fn elsewhere(what: &str) -> Result<(), String> {
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let done = std::process::Command::new(program).args(["update", what]).output().map_err(|e| e.to_string())?;
+    let said = String::from_utf8_lossy(&done.stderr);
+    if done.status.success() { Ok(()) } else { Err(said.trim().trim_start_matches("chisel: ").into()) }
+}
+
+pub fn command(what: Option<&str>) -> Result<(), String> {
+    match what {
+        Some("check") => check().map(|_| ()),
+        Some("install") => install(&check()?.ok_or("Non ci sono versioni nuove")?, "run"),
+        _ => run_quietly(),
+    }
 }
 
 fn parse(v: &str) -> Option<[u32; 3]> {
