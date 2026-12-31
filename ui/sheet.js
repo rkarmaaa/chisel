@@ -7,7 +7,9 @@ const blank = (text) =>
 export const normalize = (selector) =>
   selector.trim().replace(/\s*>\s*/g, ' > ').replace(/\s*,\s*/g, ', ').replace(/\s+/g, ' ');
 
-/** Every rule with the positions of its parts. */
+const IMPORTANT = /\s*!\s*important$/i;
+
+/** Every rule with the positions of its parts. A value comes without its `!important`, which is told apart. */
 export function rules(text) {
   const flat = blank(text);
   const out = [];
@@ -26,9 +28,11 @@ export function rules(text) {
       const colon = flat.slice(from, to).indexOf(':');
       if (colon > 0) {
         const first = from + flat.slice(from, to).search(/\S/);
+        const value = text.slice(from + colon + 1, to).trim();
         decls.push({
           name: text.slice(first, from + colon).trim(),
-          value: text.slice(from + colon + 1, to).trim(),
+          value: value.replace(IMPORTANT, ''),
+          important: IMPORTANT.test(value),
           from: first,
           to: to < close ? to + 1 : from + flat.slice(from, to).trimEnd().length,
         });
@@ -67,6 +71,16 @@ export function values(text, selector) {
   return Object.fromEntries((find(text, selector)?.decls ?? []).map((d) => [d.name, d.value]));
 }
 
+/** The names of the properties that are `!important` in a rule. */
+export const forced = (text, selector) => (find(text, selector)?.decls ?? []).filter((d) => d.important).map((d) => d.name);
+
+/** Adds `!important` to a declaration, or takes it away. */
+export function force(text, selector, name, on) {
+  const d = find(text, selector)?.decls.findLast((d) => d.name === name);
+  if (!d || d.important === on) return text;
+  return `${text.slice(0, d.from)}${name}: ${d.value}${on ? ' !important' : ''};${text.slice(d.to)}`;
+}
+
 /** What `border` says of the width and the color, where they aren't given on their own. */
 export function withBorder(v) {
   const words = v.border?.match(/[\w-]+\((?:[^()]|\([^()]*\))*\)|\S+/g) ?? [];
@@ -75,7 +89,22 @@ export function withBorder(v) {
   return { ...(width && { 'border-width': width }), ...(color && { 'border-color': color }), ...v };
 }
 
-/** Sets a declaration, or removes it when `value` is null. */
+// Anything up to a separator, taking whole parentheses along: `blur(var(--a)) 2px` is two words.
+const INSIDE = String.raw`\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)`;
+const WORD = new RegExp(`(?:[^\\s()]|${INSIDE})+`, 'g');
+const PIECE = new RegExp(`(?:[^,()]|${INSIDE})+`, 'g');
+export const words = (value) => String(value ?? '').match(WORD) ?? [];
+export const pieces = (value) => (String(value ?? '').match(PIECE) ?? []).map((p) => p.trim());
+
+/** What is inside `blur(…)` in a list of filters. */
+export const filterPart = (value, fn) => words(value).find((w) => w.startsWith(`${fn}(`))?.slice(fn.length + 1, -1).trim();
+/** The same list with another `blur(…)`, or without it when `part` is null. Null when nothing is left. */
+export function withFilter(value, fn, part) {
+  const rest = words(value).filter((w) => w !== 'none' && !w.startsWith(`${fn}(`));
+  return [...rest, ...(part === null ? [] : [`${fn}(${part})`])].join(' ') || null;
+}
+
+/** Sets a declaration, or removes it when `value` is null. One that is `!important` stays so. */
 export function set(text, selector, name, value) {
   const rule = find(text, selector);
   if (!rule) {
@@ -85,7 +114,7 @@ export function set(text, selector, name, value) {
   }
   const old = rule.decls.findLast((d) => d.name === name);
   if (old && value !== null) {
-    return `${text.slice(0, old.from)}${name}: ${value};${text.slice(old.to)}`;
+    return `${text.slice(0, old.from)}${name}: ${value}${old.important ? ' !important' : ''};${text.slice(old.to)}`;
   }
   if (old) {
     let { from, to } = old;
@@ -155,13 +184,18 @@ export function resolve(value, all, depth = 0) {
   return resolve(value.replace(/var\(\s*(--[^\s,()]+)\s*(?:,([^()]*))?\)/g, (m, name, other) => all[name] ?? other?.trim() ?? ''), all, depth + 1);
 }
 
-const CURVE = /^(ease(-in|-out|-in-out)?|linear)$/;
+/** The four numbers of `cubic-bezier(…)`, or null. In time a curve can only go forward: the first and third stay within 0 and 1. */
+export function bezier(value) {
+  const n = String(value ?? '').match(/^cubic-bezier\(([^()]*)\)$/)?.[1].split(',').map((p) => (p.trim() ? Number(p) : NaN));
+  return n?.length === 4 && n.every((v) => Math.abs(v) <= 5) && [n[0], n[2]].every((x) => x >= 0 && x <= 1) ? n : null;
+}
+const isCurve = (w) => /^(ease(-in|-out|-in-out)?|linear)$/.test(w) || !!bezier(w);
 /** What a value is to `transition`: 'time', 'curve', a whole 'transition', or null. */
 export function timing(value) {
-  const words = value?.trim().split(/[\s,]+/) ?? [];
+  const all = pieces(value).flatMap((p) => words(p));
   const isTime = (w) => /^(\d+\.?\d*|\.\d+)m?s$/i.test(w);
-  if (words.length === 1) return isTime(words[0]) ? 'time' : CURVE.test(words[0]) ? 'curve' : null;
-  return words.some(isTime) && words.every((w) => isTime(w) || /^[a-z-]+$/i.test(w)) ? 'transition' : null;
+  if (all.length === 1) return isTime(all[0]) ? 'time' : isCurve(all[0]) ? 'curve' : null;
+  return all.some(isTime) && all.every((w) => isTime(w) || isCurve(w) || /^[a-z-]+$/i.test(w)) ? 'transition' : null;
 }
 
 /** A transition that takes its time, its curve or everything from a variable. */
@@ -169,18 +203,19 @@ export function useTiming(raw, name, all) {
   const kind = timing(resolve(all[name], all));
   if (kind === 'transition') return `var(${name})`;
   const one = (part) => {
-    const words = part.trim().match(/var\([^()]*\)|\S+/g) ?? [];
-    const kinds = words.map((w) => timing(resolve(w, all)));
+    const found = words(part);
+    const kinds = found.map((w) => timing(resolve(w, all)));
     // Nothing of a whole transition can be changed without writing it out.
     if (kinds.includes('transition')) return one(resolve(part, all));
     const at = kinds.indexOf(kind);
-    if (at >= 0) words[at] = `var(${name})`;
-    else words.push(`var(${name})`);
+    if (at >= 0) found[at] = `var(${name})`;
+    else found.push(`var(${name})`);
     // A curve does nothing without a time.
-    if (kind === 'curve' && !kinds.includes('time')) words.splice(-1, 0, '150ms');
-    return words.join(' ');
+    if (kind === 'curve' && !kinds.includes('time')) found.splice(-1, 0, '150ms');
+    return found.join(' ');
   };
-  return (raw && raw !== 'none' ? raw : '').split(',').map(one).join(', ');
+  const list = pieces(raw === 'none' ? '' : raw);
+  return (list.length ? list : ['']).map(one).join(', ');
 }
 
 /** Where a value is written, or its selector if the property isn't there: [from, to], or null. */

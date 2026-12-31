@@ -4,6 +4,7 @@
 use crate::bindings::*;
 use crate::{E_FAIL, S_OK, Shared};
 use chisel_core::map::{Fill, Paint, Rgba};
+use chisel_core::png;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use windows_core::{GUID, HRESULT, HSTRING, IUnknown, IUnknownImpl, Interface, implement, interface};
@@ -226,7 +227,8 @@ impl IGraphicsEffectD2D1Interop_Impl for Effect_Impl {
 
 // ---- Grain --------------------------------------------------------------------------------
 
-fn stream(bytes: &[u8]) -> windows_core::Result<IRandomAccessStream> {
+/// Bytes for Windows to read as a file.
+pub fn stream(bytes: &[u8]) -> windows_core::Result<IRandomAccessStream> {
     let s = InMemoryRandomAccessStream::new()?;
     let w = DataWriter::CreateDataWriter(&s.cast::<IOutputStream>()?)?;
     w.WriteBytes(bytes)?;
@@ -238,7 +240,6 @@ fn stream(bytes: &[u8]) -> windows_core::Result<IRandomAccessStream> {
 }
 
 /// A tile of black and white specks as a PNG. `amount` is how strongly they show.
-#[allow(clippy::same_item_push)]
 fn noise(amount: f32) -> Vec<u8> {
     const SIZE: usize = 128;
     let mut seed = 0x2545_f491_u32;
@@ -248,43 +249,7 @@ fn noise(amount: f32) -> Vec<u8> {
         seed ^= seed << 5;
         seed >> 8
     };
-    let mut raw = Vec::with_capacity(SIZE * (SIZE * 2 + 1));
-    for _ in 0..SIZE {
-        raw.push(0); // no filter
-        for _ in 0..SIZE {
-            let r = random();
-            raw.push(if r & 1 == 0 { 0 } else { 255 });
-            raw.push((((r >> 1) & 255) as f32 * amount) as u8);
-        }
-    }
-
-    // Stored (uncompressed) deflate keeps this free of dependencies.
-    let mut z = vec![0x78, 0x01];
-    let count = raw.chunks(0xffff).len();
-    for (i, block) in raw.chunks(0xffff).enumerate() {
-        let n = block.len() as u16;
-        z.push((i + 1 == count) as u8);
-        z.extend(n.to_le_bytes());
-        z.extend((!n).to_le_bytes());
-        z.extend(block);
-    }
-    let (a, b) = raw.iter().fold((1u32, 0u32), |(a, b), x| {
-        let a = (a + *x as u32) % 65521;
-        (a, (b + a) % 65521)
-    });
-    z.extend((b << 16 | a).to_be_bytes());
-
-    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-    let mut chunk = |kind: &[u8; 4], data: &[u8]| {
-        png.extend((data.len() as u32).to_be_bytes());
-        let body = [kind, data].concat();
-        let crc = !body.iter().fold(!0u32, |c, x| (0..8).fold(c ^ *x as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }));
-        png.extend(body);
-        png.extend(crc.to_be_bytes());
-    };
-    let size = (SIZE as u32).to_be_bytes();
-    chunk(b"IHDR", &[&size[..], &size[..], &[8, 4, 0, 0, 0]].concat()); // 8-bit gray with alpha
-    chunk(b"IDAT", &z);
-    chunk(b"IEND", &[]);
-    png
+    let speck = |r: u32| [if r & 1 == 0 { 0 } else { 255 }, (((r >> 1) & 255) as f32 * amount) as u8];
+    let rows: Vec<u8> = (0..SIZE * SIZE).flat_map(|_| speck(random())).collect();
+    png::encode(SIZE, png::Pixels::GrayAlpha, &rows)
 }

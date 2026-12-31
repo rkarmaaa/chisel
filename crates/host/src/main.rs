@@ -5,11 +5,13 @@ mod accent;
 #[allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code, clippy::all)]
 mod bindings;
 mod link;
+mod pictures;
 mod server;
 mod startup;
 mod tap;
 mod themes;
 mod tray;
+mod update;
 
 use std::path::PathBuf;
 use crate::link::Link;
@@ -30,6 +32,9 @@ Chisel: stili dal vivo per la barra delle applicazioni di Windows 11
 
 Senza un file usa .chisel\\style.css nella tua cartella utente.";
 
+/// Where the editor answers, unless told otherwise.
+const PORT: u16 = 7411;
+
 const STARTER: &str = include_str!("../../../ui/starter.css");
 
 fn main() {
@@ -47,6 +52,7 @@ fn main() {
             Ok(())
         }
         Some("autostart") => autostart(rest),
+        Some("update") => update::run_quietly(),
         _ => {
             println!("{HELP}");
             Ok(())
@@ -88,7 +94,7 @@ fn style_file(arg: Option<&String>) -> Result<PathBuf, String> {
 }
 
 fn dev(args: &[String]) -> Result<(), String> {
-    let mut options = server::Options { file: PathBuf::new(), custom_file: false, port: 7411, open: true, stay: false };
+    let mut options = server::Options { file: PathBuf::new(), custom_file: false, port: PORT, open: true, stay: false };
     let mut file = None;
     let mut args = args.iter();
     while let Some(a) = args.next() {
@@ -136,6 +142,9 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     let style = file.clone();
     let custom = args.first().map(|_| file);
+    if custom.is_none() {
+        std::thread::spawn(look_for_updates);
+    }
     let resume = apply.clone();
     tray::start(move |c| match c {
         tray::Command::Pause => resume(),
@@ -155,6 +164,18 @@ fn run(args: &[String]) -> Result<(), String> {
     let e = hold(&bar, apply, "La barra si è riavviata due volte di fila, quindi ho sospeso il tuo stile.");
     tray::remove();
     Err(e)
+}
+
+/// Once, when Windows has finished starting. Another process does it, so that nothing of it stays in this one.
+fn look_for_updates() {
+    std::thread::sleep(Duration::from_secs(60));
+    // Updating starts Chisel again, and with it the style.
+    if tray::is_paused() || !update::is_auto() || !update::is_installed() || !update::is_due() {
+        return;
+    }
+    if let Ok(mut child) = std::process::Command::new(std::env::current_exe().unwrap_or_default()).arg("update").spawn() {
+        _ = child.wait();
+    }
 }
 
 /// Keeps a style applied across restarts. Only returns if another Chisel has the connection.

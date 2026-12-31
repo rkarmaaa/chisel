@@ -2,8 +2,10 @@ import { appName, CATALOG, matches, short, STATES, withState } from './catalog.j
 import { codeEditor } from './code.js';
 import { formatStyle } from './format.js';
 import { icon } from './icons.js';
-import { accents, countUses, indentOf, locate, normalize, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables, timing, useTiming, withBorder } from './sheet.js';
-import { drawPreview, fitPreview } from './preview.js';
+import { accents, bezier, countUses, filterPart, force, forced, indentOf, locate, normalize, pieces, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables, timing, useTiming, withBorder, withFilter, words } from './sheet.js';
+import { AROUND, drawPreview, fitPreview } from './preview.js';
+import { four, measures } from './box.js';
+import { readSymbol, SYMBOLS, symbolSvg } from './symbols.js';
 import { themeMenu } from './theme-menu.js';
 
 const $ = (id) => document.getElementById(id);
@@ -50,7 +52,8 @@ async function pushCss() {
 
 const events = new EventSource('/events');
 let gone = false;
-events.onerror = () => status({ ok: false, message: gone ? 'Chisel è chiuso' : 'Chisel non risponde: riaprilo' });
+let updating = false;
+events.onerror = () => status({ ok: false, message: updating ? 'Installo la nuova versione' : gone ? 'Chisel è chiuso' : 'Chisel non risponde: riaprilo' });
 events.onmessage = (e) => {
   const m = JSON.parse(e.data);
   on[m.t]?.(m);
@@ -59,11 +62,15 @@ events.onmessage = (e) => {
 const on = {
   start(m) {
     Object.assign(accents, m.accents);
+    // After an update, this page is still the one of the version before.
+    if (about.version && about.version !== m.update.version) return location.reload();
+    drawUpdate(m.update);
     $('file').textContent = m.file;
     $('autostart').checked = m.autostart;
     comeBack(m.text);
   },
   status,
+  update: (m) => drawUpdate(m.update),
   accent(m) {
     Object.assign(accents, m.colors);
     drawVariables();
@@ -80,6 +87,9 @@ const on = {
     drawProblems();
     drawHead();
     if (m.start) askScene();
+    // What Windows made of the change: sizes, and what an element has once a value is gone.
+    refresh(!!m.start);
+    if (example()?.start === !!m.start) askProps();
   },
   scene(m) {
     scene = m.roots;
@@ -97,10 +107,12 @@ const on = {
     else if (m.roots.length) walk({ ty: 'StartMenu', r: [0, 0, 1, 1], c: m.roots }, []);
     answers[+!!m.start].nodes = found;
     nodes = answers.flatMap((a) => a.nodes);
+    if (m.start) findTargets();
     drawKinds();
     if (!kind) return m.start ? undefined : openView();
     drawHead();
     if (!props.length) askProps();
+    else syncBox();
     if (m.start) askScene();
   },
   props(m) {
@@ -410,15 +422,21 @@ const highlight = (list) => send({ t: 'highlight', hs: visible(list).filter((n) 
 function kindButton(k, count, label) {
   const b = el('button', { className: 'kind', onclick: () => choose(k) }, icon(k.icon), label ?? el('span', { textContent: k.name }), el('small', { textContent: count > 1 ? count : '' }));
   b.dataset.sel = k.sel;
-  b.onpointerenter = () => highlight(find(k.sel));
-  b.onpointerleave = () => highlight([]);
+  b.onpointerenter = () => {
+    highlight(find(k.sel));
+    pointAt(k);
+  };
+  b.onpointerleave = () => {
+    highlight([]);
+    pointAt(null);
+  };
   return b;
 }
 
 function drawKinds() {
   $('kinds').replaceChildren(
     ...CATALOG.flatMap(([group, list]) => {
-      const there = list.map((k) => [k, visible(find(k.sel)).length]).filter(([, n]) => n);
+      const there = list.map((k) => [k, k.twins ? +!!find(k.sel).length : visible(find(k.sel)).length]).filter(([, n]) => n);
       if (!there.length) return [];
       return [el('h3', { textContent: group }), ...there.map(([k, n]) => kindButton(k, n))];
     }),
@@ -465,6 +483,9 @@ function kindOf(h) {
     const here = path.slice(0, end);
     const k = known().filter((k) => matches(k.sel, here)).at(-1);
     if (k) return k;
+    // The Start menu has buttons of its own that the list leaves out.
+    const n = here.at(-1);
+    if (here[0].ty === 'StartMenu' && n.id && /Button$/.test(n.ty) && n.id !== 'LogoContainer') return custom(`StartMenu #${n.id}`, short(n.ty));
   }
   const n = path?.at(-1);
   return n && custom(n.id ? `#${n.id}` : short(n.ty), short(n.ty));
@@ -473,6 +494,8 @@ function kindOf(h) {
 function markKind(h) {
   const sel = h && kindOf(h)?.sel;
   for (const b of $('kinds').querySelectorAll('.kind')) b.style.outline = b.dataset.sel === sel ? '2px solid var(--accent)' : '';
+  const n = h && answers[1].nodes.find((n) => n.h === h);
+  pointAt(n ? kindOf(h) : null, n);
 }
 
 const plain = (s) => s.replace(/\[.*?\]|:\w+(?!\()/g, '');
@@ -531,25 +554,108 @@ function askScene() {
   // A little later than the style, so that several changes in a row make one drawing.
   if (inStart() && $('preview').open) sceneTimer = setTimeout(() => send({ t: 'scene', start: true }), 60);
 }
+/** Where the menu is now, as the tree has it. */
 const sceneFrame = () => find('StartMenu #AcrylicBorder')[0]?.r ?? null;
+/** Where it was when it was drawn: opening and closing moves it, so the two can differ. */
+function drawnFrame() {
+  const h = find('StartMenu #AcrylicBorder')[0]?.h;
+  const look = (list) => list.reduce((found, n) => found ?? (n.h === h ? n.r : look(n.c ?? [])), null);
+  return look(scene ?? []) ?? sceneFrame();
+}
 function drawScene() {
-  const frame = sceneFrame();
-  if (!scene || !frame || !inStart()) return;
-  drawPreview($('scene'), scene, frame);
+  if (!scene || !sceneFrame() || !inStart()) return;
+  drawPreview($('scene'), scene, drawnFrame(), realSize());
   markScene();
 }
-/** Outlines what is being styled. */
+
+// ---- Pointing at the drawing. Most of what can be styled draws nothing, such as the box around an app at rest,
+// so what is under the pointer is worked out from the places of the elements and not from the page.
+
+let targets = []; // { n, k, r }, with r from the corner of the menu
+function findTargets() {
+  const home = sceneFrame();
+  targets = [];
+  if (!home) return;
+  for (const n of answers[1].nodes) {
+    if (!(n.r?.[2] > 0 && n.r[3] > 0) || n.path.length < 2) continue;
+    const exact = known().filter((k) => k.sel !== 'StartMenu' && matches(k.sel, n.path)).at(-1);
+    const near = short(n.ty) === 'TextBlock' || (/Button$/.test(n.ty) && n.id && n.id !== 'LogoContainer') ? kindOf(n.h) : null;
+    const k = exact ?? near;
+    if (!k) continue;
+    // Only what isn't scrolled out of sight. The window around counts for nothing: the closed menu waits outside it.
+    let [x, y, right, bottom] = [n.r[0], n.r[1], n.r[0] + n.r[2], n.r[1] + n.r[3]];
+    for (const [cx, cy, cw, ch] of [home, ...n.path.filter((p) => short(p.ty) === 'ScrollContentPresenter' && p.r?.[2] <= home[2]).map((p) => p.r)]) {
+      [x, y, right, bottom] = [Math.max(x, cx), Math.max(y, cy), Math.min(right, cx + cw), Math.min(bottom, cy + ch)];
+    }
+    if (right > x && bottom > y) targets.push({ n, k, r: [x - home[0], y - home[1], right - x, bottom - y] });
+  }
+}
+/** The smallest thing under the pointer. */
+function targetAt(e) {
+  const page = $('scene').firstChild;
+  const frame = drawnFrame();
+  if (!page || !frame) return null;
+  const box = page.getBoundingClientRect();
+  const scale = box.width / (frame[2] + AROUND * 2);
+  const [x, y] = [(e.clientX - box.left) / scale - AROUND, (e.clientY - box.top) / scale - AROUND];
+  const under = targets.filter(({ r }) => x >= r[0] && y >= r[1] && x < r[0] + r[2] && y < r[1] + r[3]);
+  return under.reduce((best, t) => (!best || t.r[2] * t.r[3] <= best.r[2] * best.r[3] ? t : best), null);
+}
+
+let pointed = null; // { k, n }: the kind to light up and, if there is one, the very element
+function pointAt(k, n) {
+  if (k?.sel === pointed?.k.sel && n?.h === pointed?.n?.h) return;
+  pointed = k && { k, n };
+  markScene();
+}
+/** Outlines what is being styled and what is pointed at. */
 function markScene() {
-  const mine = new Set(find(kind.sel).map((n) => n.h));
-  for (const e of $('scene').querySelectorAll('[data-h]')) e.classList.toggle('mine', mine.has(e.dataset.h));
+  const layer = $('scene').querySelector('.marks');
+  if (!layer) return;
+  const box = (t, className) => {
+    const e = el('div', { className });
+    e.style.cssText = `left:${t.r[0] + AROUND}px;top:${t.r[1] + AROUND}px;width:${t.r[2]}px;height:${t.r[3]}px;`;
+    return e;
+  };
+  // All texts together would be a page full of boxes: only the menu is marked for them.
+  const of = (k) => targets.filter((t) => matches(k.sel, t.n.path));
+  const marks = of(kind).map((t) => box(t, 'mine'));
+  if (pointed) {
+    const all = of(pointed.k);
+    const main = (pointed.n && targets.find((t) => t.n.h === pointed.n.h)) ?? all[0];
+    marks.push(...all.filter((t) => t !== main).map((t) => box(t, 'like')));
+    if (main) {
+      const e = box(main, main.r[1] < 24 ? 'hot low' : 'hot');
+      if (main.r[0] > sceneFrame()[2] / 2) e.classList.add('end');
+      e.append(el('span', { textContent: pointed.k.name }));
+      marks.push(e);
+    }
+  }
+  layer.replaceChildren(...marks);
 }
 $('preview').ontoggle = askScene;
-new ResizeObserver(() => sceneFrame() && $('scene').firstChild && fitPreview($('scene'), sceneFrame())).observe($('scene'));
+const realSize = () => $('real').ariaPressed === 'true';
+const fitScene = () => sceneFrame() && $('scene').firstChild && fitPreview($('scene'), drawnFrame(), realSize());
+$('real').ariaPressed = String(localStorage.realSize === 'on');
+$('real').onclick = () => {
+  $('real').ariaPressed = String(!realSize());
+  localStorage.realSize = realSize() ? 'on' : 'off';
+  fitScene();
+};
+// Its lower edge can be dragged.
+if (+localStorage.sceneHeight) $('scene').style.height = `${+localStorage.sceneHeight}px`;
+new ResizeObserver(() => {
+  if (parseFloat($('scene').style.height)) localStorage.sceneHeight = Math.round(parseFloat($('scene').style.height));
+  fitScene();
+}).observe($('scene'));
+$('scene').onpointermove = (e) => {
+  const t = targetAt(e);
+  pointAt(t?.k ?? null, t?.n);
+};
+$('scene').onpointerleave = () => pointAt(null);
 $('scene').onclick = (e) => {
-  for (let at = e.target; at && at !== $('scene'); at = at.parentElement) {
-    const k = at.dataset.h && kindOf(at.dataset.h);
-    if (k && k.sel !== 'StartMenu') return choose(k);
-  }
+  const t = targetAt(e);
+  if (t) choose(t.k);
 };
 
 function askProps() {
@@ -560,7 +666,8 @@ function askProps() {
 function drawHead() {
   if (!kind) return;
   $('name').textContent = kind.name;
-  const n = visible(find(kind.sel)).length;
+  // Some are drawn twice, one for each state, and only one shows.
+  const n = kind.twins ? 1 : visible(find(kind.sel)).length;
   $('count').textContent = n === 1 ? '1 elemento' : `${n} elementi, stesso stile`;
   drawStates();
   $('only').hidden = !app;
@@ -607,7 +714,7 @@ const GROUPS = {
   ]],
   border: ['Bordo', [
     { name: 'border-radius', label: 'Angoli', icon: 'corner', kind: 'range', units: ['px', '%', 'em'], of: 'own', from: ['corners'] },
-    { name: 'border-width', label: 'Spessore', icon: 'weight', kind: 'range', units: ['px', 'em'] },
+    { name: 'border-width', label: 'Spessore', icon: 'weight', kind: 'range', units: ['px', 'em'], from: ['BorderThickness', 'StrokeThickness'] },
     { name: 'border-color', label: 'Colore', icon: 'drop', kind: 'color' },
   ]],
   text: ['Testo', [
@@ -616,7 +723,11 @@ const GROUPS = {
     { name: 'font-size', label: 'Dimensione', icon: 'text', kind: 'range', units: ['px', 'em', '%'], of: 'text', rest: 12, from: ['FontSize'] },
     { name: 'font-weight', label: 'Peso', icon: 'weight', kind: 'range', step: 100, rest: 400 },
   ]],
-  image: ['Immagine', [{ name: 'icon', label: 'File', icon: 'image', kind: 'path', hint: 'C:/icone/app.png' }]],
+  image: ['Immagine', [
+    { name: 'icon', label: 'Simbolo', icon: 'spark', kind: 'symbol', only: 'symbols' },
+    { name: 'icon', label: 'Colore', icon: 'drop', kind: 'ink', only: 'symbols' },
+    { name: 'icon', label: 'File', icon: 'image', kind: 'path', hint: 'C:/icone/app.png', svg: true },
+  ]],
   icon: ['Misure', [{ name: 'width', label: 'Lato', icon: 'size', kind: 'range', units: ['px', '%', 'em'], rest: 24, from: ['Width'] }]],
   size: ['Dimensioni', [
     { name: 'width', label: 'Larghezza', icon: 'wide', kind: 'range', units: ['px', '%', 'vw', 'em'], from: ['Width'], drawn: 2 },
@@ -641,6 +752,7 @@ const GROUPS = {
   move: ['Trasforma', [
     { name: 'scale', label: 'Scala', icon: 'size', kind: 'range', units: ['%', ''], rest: 1 },
     { name: 'rotate', label: 'Rotazione', icon: 'rotate', kind: 'range', units: ['deg', 'turn', 'rad'], min: -360, rest: 0 },
+    { name: 'transform-origin', label: 'Origine', icon: 'origin', kind: 'origin' },
   ]],
   flow: ['Transizione', [{ name: 'transition', label: 'Durata', icon: 'clock', kind: 'transition' }]],
   look: ['Visibilità', [
@@ -649,7 +761,24 @@ const GROUPS = {
   ]],
 };
 
-const change = (name, value) => replaceText(set(text, selector(), name, value));
+/** The properties a line of the editor writes. */
+const namesIn = (g) => [...new Set([...(g === 'fill' ? ['background'] : g === 'border' ? ['border'] : []), ...GROUPS[g][1].map((f) => f.name).filter(Boolean)])];
+/** Those of them that are set here, and those that are forced too. */
+function forceOf(g) {
+  const [own, strong] = [values(text, selector()), forced(text, selector())];
+  const there = namesIn(g).filter((n) => n in own);
+  return [there, there.filter((n) => strong.includes(n))];
+}
+function change(name, value) {
+  let next = set(text, selector(), name, value);
+  // What is added to a line that is forced belongs to it.
+  const g = Object.keys(GROUPS).filter(offered).find((g) => namesIn(g).includes(name));
+  if (g && value !== null) {
+    const [there, strong] = forceOf(g);
+    if (there.length && strong.length === there.length) next = force(next, selector(), name, true);
+  }
+  replaceText(next);
+}
 const current = (names = []) => props.find((p) => names.includes(p.name))?.value;
 let live = [];
 
@@ -669,11 +798,27 @@ function drawControls() {
   $('controls').replaceChildren(
     ...Object.keys(GROUPS).filter(offered).map((g) => {
       const [title, fields] = GROUPS[g];
-      const inside = el('div', { className: 'fields' }, ...fields.flatMap((f) => (f.kind === 'fill' ? fillEditor() : [field(f)])));
-      return el('section', { className: 'line' }, el('h3', { textContent: title }), inside);
+      const inside = el('div', { className: 'fields' }, ...fields.filter((f) => !f.only || kind[f.only]).flatMap((f) => (f.kind === 'fill' ? fillEditor() : [field(f)])));
+      return el('section', { className: 'line' }, el('h3', { textContent: title }), inside, forceBox(g, title));
     }),
   );
   syncControls();
+}
+
+/** One pin for a whole line, there once the line has something to force. */
+function forceBox(g, title) {
+  const input = el('input', { type: 'checkbox', ariaLabel: `Forza ${title.toLowerCase()}`, onchange() {
+    const [there] = forceOf(g);
+    once(() => replaceText(there.reduce((t, n) => force(t, selector(), n, input.checked), text)));
+  } });
+  const box = el('label', { className: 'force', title: 'Forza: vince anche sulle regole più precise (!important)' }, input, icon('pin'));
+  live.push(() => {
+    const [there, strong] = forceOf(g);
+    box.hidden = !there.length;
+    input.checked = there.length > 0 && strong.length === there.length;
+    input.indeterminate = strong.length > 0 && !input.checked;
+  });
+  return box;
 }
 
 /** `raggio 12 px`: the name opens a menu, the value is typed in place. */
@@ -682,18 +827,28 @@ function shell(name, f) {
   const label = el('button', { className: 'label', title: 'Variabili e altro' }, icon(f.icon), name.toLowerCase());
   const r = el('span', { className: 'field' }, label, box);
   r.dataset.prop = f.name;
-  label.onclick = () => openMenu(f, r, label);
-  return { r, label, box };
+  label.ariaHasPopup = 'menu';
+  label.onclick = () => openMenu({ ...f, label: f.label ?? name }, r, label);
+  return { r, label, box, f };
 }
 
-function field(f) {
+/**
+ * A field can be a part of a value, such as the blur in `backdrop-filter`. Then `f.read` gives what is written there,
+ * from the element's own values, and `f.put` writes it, so that a variable can take its place.
+ */
+const rawOf = (f, own) => (f.read ? f.read(own) : own[f.name]);
+const putIn = (f, value) => (f.put ? f.put(value) : change(f.name, value));
+
+function field(shared) {
+  const f = { ...shared };
   const { r, label, box } = shell(f.label, f);
   const { sync, clear } = KINDS[f.kind](f, box, `f-${f.name}-${f.label}`);
   r.clear = clear ?? (() => change(f.name, null));
   live.push((now, own) => {
-    const set = sync(now[f.name]);
+    const raw = rawOf(f, own);
+    const set = sync(now[f.name], raw);
     r.classList.toggle('set', set && own[f.name] !== undefined);
-    tagVariable(r, label, own[f.name], f.kind);
+    tagVariable(r, label, raw, f.kind);
   });
   return r;
 }
@@ -706,7 +861,55 @@ function syncControls() {
   const now = Object.assign({}, ...[values(text, kind.sel), values(text, selectorFor(null)), own].map(withBorder));
   for (const name in now) now[name] = resolve(now[name], all);
   live.forEach((f) => f(now, own));
+  syncBox(now, own);
   drawHead();
+}
+
+// ---- Measures
+
+let latest = null;
+const showBox = measures($('box'), {
+  el,
+  selectAll: (input) => selectAll(input),
+  write: (name, value) => change(name, value),
+  onHide() {
+    useBox(false);
+    toast('Grafico nascosto: lo riaccendi dalle impostazioni');
+  },
+});
+function useBox(on) {
+  localStorage.boxOff = on ? '' : 'yes';
+  $('box-on').checked = on;
+  syncBox();
+}
+$('box-on').onchange = () => useBox($('box-on').checked);
+$('box-on').checked = !localStorage.boxOff;
+
+/** Draws the box with the values of the style or, where it has none, with those Windows uses. */
+function syncBox(now = latest?.[0], own = latest?.[1]) {
+  latest = [now, own];
+  const size = sizeOf({ r: example()?.r });
+  $('box').hidden = !!localStorage.boxOff || !size?.[0] || !props.length || !now;
+  if ($('box').hidden) return;
+  const layer = (name, from, edit) => {
+    const windows = current(from)?.split(',');
+    if (now[name] === undefined && !windows) return null;
+    // XAML starts from the left, CSS from the top. A shape has one value for every side.
+    const css = four(now[name] ?? (windows.length > 1 ? [1, 2, 3, 0].map((i) => `${windows[i]}px`).join(' ') : `${windows[0]}px`));
+    const px = four(now[name] ?? css.join(' ')).map((v, i) => {
+      const m = measure(v);
+      return m ? m.n * worth(m.unit, { units: ['px'], vertical: i % 2 === 0 }) : 0;
+    });
+    // What is written, so that typing in one side leaves the variables of the others.
+    const raw = [selector(), selectorFor(null), kind.sel].map((s) => values(text, s)[name]).find((v) => v !== undefined);
+    return { css: raw === undefined ? css : four(sides(raw).join(' ')), px, edit, set: own[name] !== undefined, whole: name === 'border-width' && windows?.length === 1 };
+  };
+  const layers = {
+    margin: layer('margin', ['Margin'], offered('space')),
+    'border-width': layer('border-width', ['BorderThickness', 'StrokeThickness'], offered('border')),
+    padding: layer('padding', ['Padding'], offered('padding')),
+  };
+  showBox({ size, layers });
 }
 
 // ---- Numbers and units ---------------------------------------------------------------------
@@ -780,7 +983,7 @@ function number(box, f, write) {
   n.onchange = () => {
     const typed = n.value.trim();
     const variable = typed.match(/^(?:var\()?(--[\w\p{L}-]+)\)?$/u)?.[1];
-    if (variable && f.name) change(f.name, `var(${variable})`);
+    if (variable) (f.put ?? write)(`var(${variable})`);
     else if (!typed) n.closest('.field')?.clear?.();
     syncControls();
     drawVariables();
@@ -850,52 +1053,133 @@ $('unit-menu').onkeydown = (e) => {
   all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
 };
 
-/** A value to pick from a list, which opens like the one of the units. */
-function choice(box, label, options, write) {
+/** A value to pick from a list, which opens like the one of the units. `draw` gives each value a sign, and shows it at work. */
+function choice(box, label, options, write, draw) {
   let now = null;
   const b = el('button', { className: 'choice', ariaLabel: label, title: label, onclick() {
     const menu = $('unit-menu');
-    menu.replaceChildren(...Object.entries(options).map(([value, name]) => el('button', { role: 'option', ariaSelected: String(value === now), className: 'plain', onclick() {
+    menu.replaceChildren(...Object.entries(options).map(([value, name]) => el('button', { role: 'option', ariaSelected: String(value === now), className: draw ? 'drawn' : 'plain', onclick() {
       menu.hidePopover();
       b.focus();
       write(value);
-    } }, el('span', { textContent: name }))));
+    } }, ...(draw ? draw(value) : []), el('span', { textContent: name }))));
     showBy(menu, b);
   } }, el('span'), icon('caret'));
   box.append(b);
   return (value) => {
     now = value;
-    b.firstChild.textContent = options[value];
+    b.firstChild.replaceChildren(...(draw ? draw(value).slice(0, 1) : []), options[value]);
   };
 }
 
-const CURVES = { 'ease-out': 'rallenta', 'ease-in': 'accelera', 'ease-in-out': 'morbida', linear: 'costante' };
-const curveOf = (v) => (v in CURVES ? v : 'ease-out');
+const CURVES = {
+  'ease-out': 'rallenta', 'ease-in': 'accelera', 'ease-in-out': 'morbida', linear: 'costante',
+  'cubic-bezier(0.1, 0.9, 0.2, 1)': 'scattante',
+  'cubic-bezier(0.87, 0, 0.13, 1)': 'decisa',
+  'cubic-bezier(0.34, 1.56, 0.64, 1)': 'elastica',
+  'cubic-bezier(0.36, 0, 0.66, -0.56)': 'rincorsa',
+  'cubic-bezier(0.68, -0.6, 0.32, 1.6)': 'molla',
+};
+// The first three as XAML draws them, which bends them a little more than a browser.
+const POINTS = { 'ease-out': [0.33, 1, 0.68, 1], 'ease-in': [0.32, 0, 0.67, 0], 'ease-in-out': [0.65, 0, 0.35, 1], linear: [0, 0, 1, 1] };
+const toBezier = (points) => `cubic-bezier(${points.join(', ')})`;
+/** A curve as it is written in `CURVES`, whatever its spaces. */
+const curveOf = (v) => (v in POINTS ? v : bezier(v) ? toBezier(bezier(v)) : 'ease-out');
+function curveIcon([x1, y1, x2, y2]) {
+  const at = (x, y) => `${+(4 + x * 16).toFixed(2)} ${+(18 - y * 12).toFixed(2)}`;
+  const sign = icon('corner');
+  sign.classList.add('curve');
+  sign.firstChild.setAttribute('d', `M${at(0, 0)}C${at(x1, y1)} ${at(x2, y2)} ${at(1, 1)}`);
+  return sign;
+}
+
+/** A curve from the list, or one's own as four numbers. */
+function curveInput(box, label, write) {
+  let now = 'ease-out';
+  let own = false; // the numbers are open
+  const pointsOf = (v) => POINTS[v] ?? bezier(v);
+  const draw = (v) => {
+    if (v === 'own') return [icon('edit'), el('i')];
+    const run = el('i', { className: 'run' }, el('i'));
+    run.firstChild.style.animationTimingFunction = toBezier(pointsOf(v));
+    return [curveIcon(pointsOf(v)), run];
+  };
+  const showName = choice(box, label, { ...CURVES, own: 'su misura' }, (v) => {
+    own = v === 'own';
+    write(own ? (now = toBezier(pointsOf(now))) : (now = v));
+    show(now);
+    if (own) numbers.focus();
+  }, (v) => (v === 'own' && !$('unit-menu').matches(':popover-open') && own ? [curveIcon(pointsOf(now))] : draw(v)));
+  const b = box.lastChild;
+  const numbers = el('input', { className: 'points', ariaLabel: `${label}, quattro numeri`, title: 'Due punti che piegano la curva: x1, y1, x2, y2. Oltre 1 supera l’arrivo e torna indietro', spellcheck: false, autocomplete: 'off' });
+  const typed = () => bezier(`cubic-bezier(${(numbers.value.match(/[-+]?(?:\d+\.?\d*|\.\d+)/g) ?? []).join(',')})`);
+  numbers.oninput = () => {
+    const points = typed();
+    numbers.classList.toggle('wrong', !points);
+    if (!points) return;
+    write((now = toBezier(points)));
+    showName('own');
+  };
+  numbers.onchange = () => show(now);
+  numbers.onkeydown = (e) => {
+    if (e.key === 'Enter') numbers.blur();
+  };
+  selectAll(numbers);
+  box.append(numbers);
+  const show = (v, hidden = false) => {
+    now = curveOf(v);
+    own ||= !(now in CURVES);
+    showName(own ? 'own' : now);
+    b.hidden = hidden;
+    numbers.hidden = hidden || !own;
+    if (document.activeElement === numbers) return;
+    numbers.value = pointsOf(now).join(', ');
+    numbers.classList.remove('wrong');
+  };
+  return show;
+}
 
 /** `background 150ms`, `scale 0.2s ease-out`: what, how long and along which curve. Writes null when it takes no time. */
 function transitionInput(box, f, write) {
   let [what, time, ease] = ['all', '0ms', 'ease-out'];
-  const moves = () => what === 'all' || what === 'transform';
+  // Backgrounds change at a pace of their own.
+  const moves = () => what !== 'background';
   const put = () => write(parseFloat(time) ? [what === 'all' ? '' : what, time, moves() && ease !== 'ease-out' ? ease : ''].filter(Boolean).join(' ') : null);
   const showTime = number(box, { ...f, units: ['ms', 's'] }, (v) => ((time = v), put()));
   const showWhat = choice(box, 'Che cosa cambia gradualmente', { all: 'tutto', background: 'sfondo', opacity: 'opacità', transform: 'movimento' }, (v) => ((what = v), put()));
-  const showEase = choice(box, 'Curva del movimento', CURVES, (v) => ((ease = v), put()));
-  const [whatBox, easeBox] = box.querySelectorAll('.choice');
+  const whatBox = box.lastChild;
+  const showEase = curveInput(box, 'Curva del movimento', (v) => ((ease = v), put()));
   return (v) => {
-    const m = v?.match(/^(?:([a-z-]+)\s+)?([\d.]+m?s)(?:\s+(ease(?:-in-out|-in|-out)?|linear))?$/);
-    const timed = !!m && parseFloat(m[2]) > 0;
-    if (m) [what, time, ease] = [/^(scale|translate|rotate)$/.test(m[1]) ? 'transform' : m[1] === 'background-color' ? 'background' : (m[1] ?? 'all'), m[2], curveOf(m[3])];
+    // Several at once are only for the code.
+    const parts = pieces(v).length === 1 ? words(v) : [];
+    const took = parts.find((w) => timing(w) === 'time');
+    const curve = parts.find((w) => timing(w) === 'curve');
+    const name = parts.find((w) => w !== took && w !== curve);
+    const timed = parseFloat(took) > 0;
+    if (took) [what, time, ease] = [/^(scale|translate|rotate)$/.test(name) ? 'transform' : name === 'background-color' ? 'background' : (name ?? 'all'), took, curveOf(curve)];
     else time = '0ms';
     showTime(time);
     showWhat(what);
-    showEase(ease);
     whatBox.hidden = !timed;
-    easeBox.hidden = !timed || !moves();
+    showEase(ease, !timed || !moves());
   };
+}
+
+const symbolNow = () => values(text, selector()).icon;
+/** The color of the symbol there is, or the one of the texts around it. */
+const inkNow = () => readSymbol(symbolNow())?.[1] ?? (readColor(resolve(values(text, 'StartMenu').color, variables(text))) ? values(text, 'StartMenu').color : '#E4E4E4');
+function symbolIcon(name) {
+  const t = document.createElement('template');
+  t.innerHTML = symbolSvg(name, 'currentColor'); // our own drawings, never the user's text
+  const s = t.content.firstChild;
+  // The attribute would mean itself.
+  s.removeAttribute('color');
+  return s;
 }
 
 const KINDS = {
   transition(f, box, id) {
+    f.put = (v) => change(f.name, useTiming(values(text, selector())[f.name], v.slice(4, -1), variables(text)));
     const show = transitionInput(box, { ...f, id }, (v) => change(f.name, v ?? (state ? 'none' : null)));
     return {
       sync(v) {
@@ -910,30 +1194,67 @@ const KINDS = {
       sync(v) {
         const n = parseFloat(current(f.from));
         // Most elements have no size of their own: show the one they are drawn at.
-        show(v ?? (Number.isFinite(n) ? n : (f.rest ?? (f.drawn && Math.round(sizeOf(example())?.[f.drawn - 2] ?? 0)) ?? 0)));
+        // A border can have a width for each side: the first stands for all.
+        show(v?.split(' ')[0] ?? (Number.isFinite(n) ? n : (f.rest ?? (f.drawn && Math.round(sizeOf(example())?.[f.drawn - 2] ?? 0)) ?? 0)));
         return v !== undefined;
       },
     };
   },
   // One value of several: `margin: 0px 4px 0px 4px`, `translate: 0px -2px`.
   part(f, box, id) {
-    const parts = (v) => {
+    const windows = () => {
       // XAML starts from the left, CSS from the top.
-      const found = v ?? current(f.from)?.split(',').map((_, i, all) => all[[1, 2, 3, 0][i]]).join(' ');
-      const n = (found ?? '').split(/\s+/).filter(Boolean).map((p) => (measure(p)?.unit || !measure(p) ? p : `${p}px`));
-      const none = '0px';
-      if (f.count === 2) return [n[0] ?? none, n[1] ?? none];
-      return [n[0] ?? none, n[1] ?? n[0] ?? none, n[2] ?? n[0] ?? none, n[3] ?? n[1] ?? n[0] ?? none];
+      const all = current(f.from)?.split(',') ?? [];
+      return all.map((_, i) => `${all[[1, 2, 3, 0][i]]}px`).join(' ');
     };
-    const now = () => resolve(values(text, selector())[f.name] ?? values(text, kind.sel)[f.name], variables(text));
-    const show = number(box, { ...f, id }, (v) => {
-      const p = parts(now());
+    const parts = (v) => (f.count === 2 ? [sides(v)[0] ?? '0px', sides(v)[1] ?? '0px'] : four(sides(v ?? windows()).join(' ')));
+    f.read = (own) => (own[f.name] === undefined ? undefined : parts(own[f.name])[f.at]);
+    f.put = (v) => {
+      // The other sides stay as they are written, variables included.
+      const p = parts(values(text, selector())[f.name] ?? values(text, kind.sel)[f.name]);
       p[f.at] = v;
       change(f.name, p.join(' '));
-    });
+    };
+    const show = number(box, { ...f, id }, f.put);
     return {
       sync(v) {
         show(parts(v)[f.at]);
+        return v !== undefined;
+      },
+    };
+  },
+  // The point that stays still while the rest grows or turns: nine to click, any other to type.
+  origin(f, box) {
+    const parts = (v) => originOf(v).map((p) => p ?? '50%');
+    const write = (at, v) => change(f.name, parts(values(text, selector())[f.name] ?? values(text, kind.sel)[f.name]).with(at, v).join(' '));
+    const [ACROSS, DOWN] = [['a sinistra', 'al centro', 'a destra'], ['In alto', 'In mezzo', 'In basso']];
+    const points = DOWN.flatMap((down, y) => ACROSS.map((across, x) => {
+      const name = x === 1 && y === 1 ? 'Al centro' : `${down} ${across}`;
+      const b = el('button', { role: 'radio', title: name, ariaLabel: name, onclick: () => change(f.name, `${x * 50}% ${y * 50}%`) });
+      b.dataset.at = `${x * 50}% ${y * 50}%`;
+      return b;
+    }));
+    const grid = el('span', { className: 'origin', role: 'radiogroup', ariaLabel: 'Punto fermo' }, ...points);
+    grid.onkeydown = (e) => {
+      const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [];
+      const at = points.indexOf(e.target);
+      if (dx === undefined || at < 0) return;
+      e.preventDefault();
+      const [x, y] = [Math.min(2, Math.max(0, (at % 3) + dx)), Math.min(2, Math.max(0, Math.floor(at / 3) + dy))];
+      points[y * 3 + x].focus();
+      points[y * 3 + x].click();
+    };
+    box.append(grid);
+    const show = ['orizzontale', 'verticale'].map((side, at) => number(box, { name: f.name, label: `Origine ${side}`, units: ['%', 'px'], of: 'own', vertical: at === 1, min: -200 }, (v) => write(at, v)));
+    return {
+      sync(v) {
+        const now = parts(v);
+        const chosen = points.find((b) => b.dataset.at === now.join(' '));
+        for (const b of points) {
+          b.ariaChecked = String(b === chosen);
+          b.tabIndex = b === (chosen ?? points[4]) ? 0 : -1;
+        }
+        show.forEach((s, at) => s(now[at]));
         return v !== undefined;
       },
     };
@@ -960,6 +1281,37 @@ const KINDS = {
       },
     };
   },
+  // Ready-made drawings, in any color. They need no file, so a theme takes them along.
+  symbol(f, box) {
+    box.classList.add('symbols');
+    const all = Object.entries(SYMBOLS).map(([name, [label]]) => {
+      const b = el('button', { title: label, ariaLabel: label, onclick: () => change(f.name, `symbol(${name}, ${inkNow()})`) }, symbolIcon(name));
+      b.dataset.symbol = name;
+      return b;
+    });
+    box.append(...all);
+    return {
+      sync(v) {
+        const now = readSymbol(v)?.[0];
+        for (const b of all) b.ariaPressed = String(b.dataset.symbol === now);
+        return !!now;
+      },
+    };
+  },
+  ink(f, box, id) {
+    const c = colorInput(box, id, 'Colore del simbolo', (v) => f.put(v));
+    f.read = (own) => readSymbol(own[f.name])?.[1];
+    f.put = (v) => change(f.name, `symbol(${readSymbol(symbolNow())?.[0] ?? 'lens'}, ${v})`);
+    f.veil = c.veil;
+    return {
+      sync(v, raw) {
+        const now = readSymbol(v);
+        box.closest('.field').hidden = !now;
+        if (now) c(readColor(now[1]) ?? ['#808080', 1], raw);
+        return !!now;
+      },
+    };
+  },
   check(f, box, id) {
     const input = el('input', { type: 'checkbox', id, ariaLabel: f.label });
     input.onchange = () => change(f.name, input.checked ? f.value : null);
@@ -968,32 +1320,50 @@ const KINDS = {
   },
   color(f, box, id) {
     const c = colorInput(box, id, f.label, (v) => change(f.name, v));
+    f.veil = c.veil;
     return {
-      sync(v) {
-        c(readColor(v) ?? readColor(xamlColor(current(f.from))) ?? ['#808080', 1]);
+      sync(v, raw) {
+        c(readColor(v) ?? readColor(xamlColor(current(f.from))) ?? ['#808080', 1], raw);
         return v !== undefined;
       },
     };
   },
   // backdrop-filter holds two values, so each field rewrites only its own part.
   filter(f, box, id) {
-    const part = new RegExp(`${f.fn}\\([^)]*\\)`);
-    const write = (value) => {
-      const old = values(text, selector())[f.name] ?? '';
-      const rest = old.replace(part, '').replace(/^none$/, '').trim();
-      change(f.name, [rest, value].filter(Boolean).join(' ') || null);
+    const write = (part) => {
+      let old = values(text, selector())[f.name] ?? '';
+      // A variable that holds the whole list is written out, or it couldn't change in part.
+      if (words(old).some((w) => w.startsWith('var('))) old = resolve(old, variables(text));
+      change(f.name, withFilter(old, f.fn, part));
     };
-    const show = number(box, { ...f, id }, (v) => write(`${f.fn}(${v})`));
+    f.read = (own) => filterPart(own[f.name], f.fn);
+    f.put = write;
+    const show = number(box, { ...f, id }, write);
     return {
       clear: () => write(null),
       sync(v) {
-        const m = v?.match(part)?.[0];
-        show(m ? m.slice(f.fn.length + 1, -1) : f.rest);
-        return !!m;
+        const now = filterPart(v, f.fn);
+        show(now ?? f.rest);
+        return now !== undefined;
       },
     };
   },
 };
+
+/** `top left`, `bottom`, `10px 50%` → how far across and how far down. */
+function originOf(raw) {
+  const w = sides(raw);
+  if (/^(top|bottom)$/.test(w[0]) || /^(left|right)$/.test(w[1])) w.length > 1 ? w.reverse() : w.unshift('50%');
+  return [0, 1].map((i) => ({ left: '0%', top: '0%', center: '50%', right: '100%', bottom: '100%', '0px': '0%' })[w[i]] ?? w[i]);
+}
+
+/** The words of `margin` and the like. A variable that stands for several of them is written out. */
+function sides(raw) {
+  const all = variables(text);
+  const found = words(raw);
+  const whole = found.some((w) => words(resolve(w, all)).length > 1) ? words(resolve(raw, all)) : found;
+  return whole.map((w) => (measure(w) && !measure(w).unit ? `${w}px` : w));
+}
 
 /** A click puts the cursor in the middle of a value; people expect to replace it. */
 function selectAll(input) {
@@ -1013,7 +1383,16 @@ function colorInput(box, id, label, write) {
   const square = el('span', { className: 'square' }, pick);
   box.append(hex, square);
   let alpha = 1;
+  let veil = null; // the variable its opacity comes from
+  const mix = (c) => `rgb(${[1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)).join(' ')} / ${veil})`;
+  const written = () => (veil ? mix(pick.value) : code());
+  const useVeil = (v) => {
+    veil = v;
+    write(written());
+  };
   const showAlpha = number(box, { label: `${label || 'Colore'}, opacità`, units: ['%'], max: 1 }, (v) => {
+    if (v.startsWith('var(')) return useVeil(v);
+    veil = null;
     paint(pick.value, parseFloat(v) / 100);
     hex.value = code();
     write(code());
@@ -1040,15 +1419,17 @@ function colorInput(box, id, label, write) {
     if (c) square.style.setProperty('--now', c[0]);
     // Four digits are a color with transparency, but far more often six on their way.
     if (c && !/^#?[\da-f]{4}$/i.test(hex.value.trim())) {
+      if (c[1] < 1) veil = null;
       paint(...c);
-      write(code());
+      write(written());
     }
   };
   hex.onchange = () => {
     const c = read();
     if (c) {
+      if (c[1] < 1) veil = null;
       paint(...c);
-      write(code());
+      write(written());
     }
     hex.classList.remove('wrong');
     hex.value = code();
@@ -1062,14 +1443,16 @@ function colorInput(box, id, label, write) {
     if (!alpha) alpha = 1; // A new color nobody can see would look broken.
     paint(pick.value, alpha);
     hex.value = code();
-    write(code());
+    write(written());
   };
-  const show = ([c, a]) => {
+  const show = ([c, a], raw) => {
+    veil = raw?.match(/^rgba?\(.*\/\s*(var\([^()]*\))\s*\)$/)?.[1] ?? null;
     paint(c, a);
     if (document.activeElement !== hex) hex.value = code();
   };
   /** Another color, as opaque as this one. */
-  show.withAlpha = (c) => c + (alpha > 0 && alpha < 1 ? hex2(alpha * 255).toUpperCase() : '');
+  show.withAlpha = (c) => veil ? mix(c) : c + (alpha > 0 && alpha < 1 ? hex2(alpha * 255).toUpperCase() : '');
+  show.veil = { put: useVeil, now: () => veil };
   return show;
 }
 
@@ -1077,7 +1460,7 @@ const SWATCHES = ['#111111', '#2B2B2B', '#F2F2F2', '#3B6CF0', '#17A3B8', '#1FA97
 
 /** Color, gradient or picture: three ways to fill the same property. */
 function fillEditor() {
-  const line = (label, i) => shell(label, { name: 'background', icon: i, kind: label === 'Colore' ? 'color' : '' });
+  const line = (label, i, more) => shell(label, { name: 'background', icon: i, kind: 'color', ...more });
   const color = line('Colore', 'drop');
   const swatches = el('span', { className: 'swatches' }, ...SWATCHES.map((c) => {
     const b = el('button', { title: c, ariaLabel: `Colore ${c}`, onclick: () => change('background', showColor.withAlpha(c)) });
@@ -1085,21 +1468,35 @@ function fillEditor() {
     return b;
   }));
   const showColor = colorInput(color.box, '', 'Colore', (v) => change('background', v));
+  color.f.veil = showColor.veil;
 
-  const ends = line('Da', 'drop');
-  const second = line('A', 'drop');
-  let [from, to] = ['#7a5ae0', '#17a3b8'];
-  const showFrom = colorInput(ends.box, '', 'Primo colore', (v) => ((from = v), writeGradient()));
-  const showTo = colorInput(second.box, '', 'Secondo colore', (v) => ((to = v), writeGradient()));
-  const turn = line('Angolo', 'rotate');
-  let angle = 90;
-  const writeGradient = () => change('background', `linear-gradient(${angle}deg, ${from}, ${to})`);
-  const showAngle = number(turn.box, { step: 5, min: -360, label: 'Angolo', units: ['deg'] }, (v) => {
-    angle = parseFloat(v);
-    writeGradient();
+  // As they are written: a color can be a variable, and have its place beside it.
+  let angle = '90deg';
+  let stops = ['#7a5ae0', '#17a3b8'];
+  const writeGradient = () => change('background', `linear-gradient(${[angle, ...stops].join(', ')})`);
+  const end = (at) => ({
+    read: () => words(stops.at(at))[0],
+    put(v) {
+      stops = stops.with(at, [v, ...words(stops.at(at)).slice(1)].join(' '));
+      writeGradient();
+    },
   });
+  const ends = line('Da', 'drop', end(0));
+  const second = line('A', 'drop', end(-1));
+  const showFrom = colorInput(ends.box, '', 'Primo colore', ends.f.put);
+  const showTo = colorInput(second.box, '', 'Secondo colore', second.f.put);
+  ends.f.veil = showFrom.veil;
+  second.f.veil = showTo.veil;
+  const turn = line('Angolo', 'rotate', {
+    kind: 'range', units: ['deg'], read: () => angle,
+    put(v) {
+      angle = v;
+      writeGradient();
+    },
+  });
+  const showAngle = number(turn.box, { step: 5, min: -360, label: 'Angolo', units: ['deg'] }, turn.f.put);
 
-  const image = line('File', 'image');
+  const image = line('File', 'image', { kind: 'path' });
   const showImage = imageInput(image.box, { label: 'File immagine', hint: 'C:/immagini/sfondo.png' }, (v) => change('background', v));
   for (const f of [color, ends, second, turn, image]) {
     f.r.classList.add('set');
@@ -1132,22 +1529,30 @@ function fillEditor() {
     if (!choosing) tab = found;
     [...tabs.children].forEach((t, i) => (t.ariaPressed = String(Object.keys(panes)[i] === tab)));
     for (const [name, rows] of Object.entries(panes)) rows.forEach((r) => (r.hidden = name !== tab));
-    if (found === 'Colore') showColor(readColor(v) ?? ['#2B2B2B', 1]);
-    const m = v?.match(/^linear-gradient\(([\d.]+)deg, (#[\da-f]+)[^,]*, (?:.*, )?(#[\da-f]+)[^,]*\)$/i);
-    if (m) [angle, from, to] = [+m[1], m[2], m[3]];
-    showAngle(angle);
-    showFrom(readColor(from));
-    showTo(readColor(to));
+    if (found === 'Colore') showColor(readColor(v) ?? ['#2B2B2B', 1], own.background);
+    const all = variables(text);
+    if (found === 'Sfumatura') {
+      const written = own.background.startsWith('linear-gradient(') ? own.background : v;
+      stops = pieces(written.slice('linear-gradient('.length, -1));
+      angle = /^to |(deg|turn|rad)$/.test(resolve(stops[0], all)) ? stops.shift() : '180deg';
+    }
+    showAngle({ 'to top': '0deg', 'to right': '90deg', 'to bottom': '180deg', 'to left': '270deg' }[angle] ?? resolve(angle, all));
+    tagVariable(turn.r, turn.label, angle, 'range');
+    for (const [f, show] of [[ends, showFrom], [second, showTo]]) {
+      const raw = f.f.read();
+      show(readColor(resolve(raw, all)) ?? ['#808080', 1], raw);
+      tagVariable(f.r, f.label, raw, 'color');
+    }
     showImage(found === 'Immagine' ? v : '');
   });
   return [tabs, ...Object.values(panes).flat()];
 }
 
 /** A path to type or paste, and a button that picks a file. */
-function imageInput(box, { id = '', label, hint }, write) {
+function imageInput(box, { id = '', label, hint, svg }, write) {
   const path = el('input', { id, placeholder: hint, ariaLabel: label, spellcheck: false, autocomplete: 'off' });
   path.onchange = () => write(toUrl(path.value));
-  const file = el('input', { type: 'file', accept: '.png,.jpg,.jpeg,.webp,.gif,.bmp,.ico', hidden: true });
+  const file = el('input', { type: 'file', accept: `.png,.jpg,.jpeg,.webp,.gif,.bmp,.ico${svg ? ',.svg' : ''}`, hidden: true });
   file.onchange = async () => {
     const [f] = file.files;
     file.value = '';
@@ -1179,6 +1584,8 @@ function readColor(v) {
   // The canvas below rounds translucent colors, so hex goes straight through.
   const hex = v.match(/^(#[\da-f]{6})([\da-f]{2})?$/i);
   if (hex) return [hex[1], hex[2] ? parseInt(hex[2], 16) / 255 : 1];
+  const rgb = v.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*(?:[,/]\s*([\d.]+)(%?)\s*)?\)$/i);
+  if (rgb) return [`#${rgb.slice(1, 4).map((n) => hex2(Math.min(255, n))).join('')}`, rgb[4] ? Math.min(1, rgb[4] / (rgb[5] ? 100 : 1)) : 1];
   const c = (readColor.canvas ??= new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true }));
   c.clearRect(0, 0, 1, 1);
   c.fillStyle = v;
@@ -1296,11 +1703,12 @@ $('var-list').addEventListener('focusout', () => setTimeout(drawVariables));
 
 function variableRow(name, first, type) {
   const box = el('div', { className: 'in' });
-  const write = (value) => replaceText(setVariable(text, name, value));
+  // A variable that is itself would have no value.
+  const write = (value) => !countUses(value, name) && replaceText(setVariable(text, name, value));
   let show;
   if (type === 'color') {
     const c = colorInput(box, '', name, write);
-    show = (v) => c(readColor(v) ?? ['#808080', 1]);
+    show = (v, raw) => c(readColor(v) ?? ['#808080', 1], raw);
   } else if (type === 'size') {
     const { unit } = measure(first);
     const units = ['deg', 'turn', 'rad'].includes(unit) ? ['deg', 'turn', 'rad'] : unit ? ['px', '%', 'em', 'vw', 'vh'] : [''];
@@ -1308,8 +1716,8 @@ function variableRow(name, first, type) {
   } else if (type === 'time') {
     show = number(box, { label: name, min: 0, units: ['ms', 's'] }, write);
   } else if (type === 'curve') {
-    const c = choice(box, `Curva di ${name}`, CURVES, write);
-    show = (v) => c(curveOf(v));
+    const c = curveInput(box, `Curva di ${name}`, write);
+    show = (v) => c(v);
   } else if (type === 'transition' && !first.includes(',')) {
     show = transitionInput(box, { label: name, min: 0 }, (v) => write(v ?? 'all 0ms'));
   } else {
@@ -1357,55 +1765,208 @@ function variableRow(name, first, type) {
   return li;
 }
 
-/** What a field's name opens: variables to use, making one, removing the value. */
-function openMenu(f, field, label) {
-  const all = variables(text);
-  const type = { color: 'color', range: 'size', text: 'text', transition: 'time' }[f.kind];
-  const timed = f.kind === 'transition';
-  const raw = values(text, selector())[f.name];
-  const now = resolve(raw, all);
-  const pick = (act) => () => {
-    $('var-menu').hidePopover();
-    act();
-  };
-  const item = (name, act, ...before) => el('button', { onclick: pick(act) }, ...before, name);
-  const edit = (next) => () => replaceText(next(), true, true);
-  const suits = (t) => t === type || (timed && (t === 'curve' || t === 'transition')) || (t === 'other' && (f.kind === 'text' || f.name === 'background'));
-  const fits = type ? Object.keys(all).filter((n) => suits(typeOf(resolve(all[n], all)))) : [];
-  const items = fits.map((n) => {
-    const b = item(n, edit(() => set(text, selector(), f.name, timed ? useTiming(raw, n, all) : `var(${n})`)), swatch(all[n]) ?? '');
-    b.append(el('small', { textContent: all[n] }));
-    return b;
-  });
-  if (type === 'color') items.unshift(item('Accento di Windows', edit(() => set(text, selector(), f.name, 'AccentColor')), swatch('AccentColor')));
-  const time = timed && raw?.match(/(?<![\w.(-])[\d.]+m?s\b/)?.[0];
-  if (time) {
-    items.push(item('Crea una variabile da questa durata', edit(() => {
-      const name = freeName('time');
-      return set(setVariable(text, name, time), selector(), f.name, raw.replace(time, `var(${name})`));
-    })));
-  } else if (type && !timed && now && !raw.startsWith('var(')) {
-    items.push(item('Crea una variabile da questo valore', edit(() => {
-      const name = freeName(type);
-      return set(setVariable(text, name, raw), selector(), f.name, `var(${name})`);
-    })));
-  }
-  if (type && !fits.length && !now) items.push(item('Crea la prima variabile', () => showVariables(true)));
-  if (locate(text, selector())) items.push(item('Trova nel CSS', () => findInCode(f.name), icon('code')));
-  if (field.classList.contains('set')) items.push(item('Togli', () => field.clear()));
-  if (!items.length) items.push(el('p', { textContent: 'Scrivi un valore qui accanto' }));
-  const menu = $('var-menu');
-  menu.replaceChildren(...items);
-  menu.showPopover();
-  const at = label.getBoundingClientRect();
-  menu.style.left = `${Math.min(at.left - 6, innerWidth - menu.offsetWidth - 8)}px`;
-  menu.style.top = `${Math.min(at.bottom + 4, innerHeight - menu.offsetHeight - 8)}px`;
+// ---- The menu of a field
+
+const LENGTHS = ['px', '%', 'em', 'rem', 'vw', 'vh'];
+const TAKES = { color: 'color', ink: 'color', range: 'size', part: 'size', filter: 'size', text: 'text', transition: 'time', path: 'path' };
+/** Can a field take this value? */
+function suits(f, value) {
+  const [type, wants] = [typeOf(value), TAKES[f.kind]];
+  if (wants === 'path') return /^url\(/.test(value ?? '');
+  if (wants === 'time') return ['time', 'curve', 'transition'].includes(type);
+  if (wants === 'text') return type === 'text' || type === 'other';
+  if (wants === 'color') return type === 'color' || (f.name === 'background' && !f.read && /^(linear-gradient|url)\(/.test(value ?? ''));
+  if (type !== 'size') return false;
+  const [{ unit }, units] = [measure(value), f.units ?? ['']];
+  return units.includes(unit) || (units.includes('px') && units.includes('%') && LENGTHS.includes(unit));
+}
+const usedIn = (raw) => raw?.match(/var\(\s*(--[^\s,)]+)/)?.[1];
+
+/** One step for Ctrl+Z, whatever it takes. */
+function once(act) {
+  lastEdit = 0;
+  act();
+  lastEdit = 0;
 }
 
-function tagVariable(row, label, raw, type) {
-  const name = ['color', 'range', 'text'].includes(type) ? raw?.match(/^var\(\s*(--[^\s,)]+)/)?.[1] : type === 'transition' ? raw?.match(/var\(\s*(--[^\s,)]+)/)?.[1] : null;
+/** A name that says what the variable is for: `--sfocatura`, `--margine-sopra`. */
+function nameFor(f) {
+  const group = { margin: 'margine-', padding: 'padding-', translate: 'posizione-', background: 'sfondo-' }[f.name] ?? '';
+  const base = `--${group}${f.label}`.toLowerCase().normalize('NFD').replace(/[^\w-]+/g, '');
+  const all = variables(text);
+  for (let n = 1; ; n++) {
+    const name = n === 1 ? base : `${base}-${n}`;
+    if (!(name in all)) return name;
+  }
+}
+
+const menuItem = (sign, name, act, detail) => el('button', { role: 'menuitem', onclick: act }, typeof sign === 'string' ? icon(sign) : sign, el('span', { textContent: name }), detail ? el('small', { textContent: detail }) : null);
+
+/** What a field's name opens: variables to use in its place, making one, finding and removing the value. */
+function openMenu(f, field, label) {
+  const [menu, sub] = [$('var-menu'), $('var-sub')];
+  const all = variables(text);
+  const raw = rawOf(f, values(text, selector()));
+  const used = usedIn(raw);
+  const pick = (act) => () => {
+    menu.hidePopover();
+    act();
+    label.focus();
+  };
+  const takes = TAKES[f.kind];
+
+  const choices = [];
+  const more = (sign, name, detail, fill) => {
+    const b = menuItem(sign, name, () => open(true), detail);
+    b.append(icon('next'));
+    b.ariaHasPopup = 'menu';
+    b.ariaExpanded = 'false';
+    const open = (focus) => {
+      if (b.ariaExpanded !== 'true') {
+        sub.hidePopover();
+        sub.replaceChildren(...fill());
+        sub.showPopover();
+        b.ariaExpanded = 'true';
+        sub.opener = b;
+        beside(sub, b);
+      }
+      if (focus) (sub.querySelector('[aria-checked=true]') ?? sub.querySelector('button, input'))?.focus();
+    };
+    b.onpointerenter = (e) => e.pointerType === 'mouse' && open(false);
+    b.open = () => open(true);
+    choices.push(b);
+  };
+  if (takes) {
+    const now = f.kind === 'color' || f.kind === 'ink' ? raw?.match(/^var\(\s*(--[^\s,)]+)/)?.[1] : used;
+    more('braces', 'Variabili', now, () => variableList({
+      f, now, all,
+      raw,
+      use: (value) => pick(() => once(() => (f.kind === 'transition' && value.startsWith('var(') ? f.put(value) : putIn(f, value)))),
+    }));
+  }
+  if (f.veil) {
+    const now = usedIn(f.veil.now());
+    more('contrast', 'Opacità da variabile', now, () => variableList({ f: { kind: 'range', units: ['%', ''] }, now, all, use: (value) => pick(() => once(() => f.veil.put(value))) }));
+  }
+
+  const own = [];
+  const time = f.kind === 'transition' ? raw?.match(/(?<![\w.(-])[\d.]+m?s\b/)?.[0] : null;
+  if (used) {
+    own.push(menuItem('edit', 'Modifica la variabile', pick(() => editVariable(used)), used));
+    own.push(menuItem('unlink', 'Stacca dalla variabile', pick(() => once(() => (f.kind === 'transition' ? change(f.name, resolve(raw, all)) : putIn(f, resolve(raw, all)))))));
+  } else if (takes && raw && (f.kind !== 'transition' || time)) {
+    own.push(menuItem('plus', 'Crea una variabile', pick(() => once(() => {
+      const name = nameFor(f);
+      replaceText(setVariable(text, name, time ?? raw));
+      if (time) change(f.name, raw.replace(time, `var(${name})`));
+      else putIn(f, `var(${name})`);
+      toast(`Creata ${name}`);
+    })), time ?? raw));
+  }
+  const rest = [];
+  if (locate(text, selector())) rest.push(menuItem('code', 'Trova nel CSS', pick(() => findInCode(f.name))));
+  if (field.classList.contains('set')) rest.push(menuItem('trash', 'Togli il valore', pick(() => field.clear())));
+  const groups = [choices, own, rest].filter((g) => g.length);
+  $('var-items').replaceChildren(el('p', { className: 'title', textContent: f.label.toLowerCase() }), ...groups.map((g) => el('div', { role: 'group' }, ...g)));
+  if (!groups.length) $('var-items').append(el('p', { textContent: 'Scrivi un valore qui accanto' }));
+  for (const b of [...own, ...rest]) b.onpointerenter = () => sub.hidePopover();
+  menu.showPopover();
+  const at = label.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(at.left - 6, innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(at.bottom + 4, innerHeight - menu.offsetHeight - 8))}px`;
+  $('var-items').querySelector('button')?.focus();
+}
+
+/** The variables a field can take, with their values. */
+function variableList({ f, now, all, raw, use }) {
+  const row = (sign, name, value, chosen, act) => {
+    const b = menuItem(sign, name, act, value);
+    b.role = 'menuitemradio';
+    b.ariaChecked = String(chosen);
+    b.append(chosen ? icon('check') : el('i'));
+    return b;
+  };
+  const out = [];
+  if (TAKES[f.kind] === 'color') {
+    const names = ['AccentColor', ...Object.keys(accents).filter((n) => n !== 'AccentColor')];
+    const chosen = names.find((n) => n.toLowerCase() === raw?.toLowerCase());
+    const shades = names.slice(1).map((n) => {
+      const b = el('button', { role: 'menuitemradio', title: n, ariaLabel: n, ariaChecked: String(n === chosen), onclick: use(n) }, swatch(n) ?? icon('drop'));
+      return b;
+    });
+    out.push(el('div', { role: 'group' }, el('p', { className: 'title', textContent: 'Di Windows' }),
+      row(swatch('AccentColor') ?? icon('drop'), 'AccentColor', accents.AccentColor, chosen === 'AccentColor', use('AccentColor')),
+      shades.length ? el('div', { className: 'shades' }, ...shades) : null));
+  }
+  const fits = Object.keys(all).filter((n) => suits(f, resolve(all[n], all)));
+  const signs = { size: 'size', time: 'clock', curve: 'corner', transition: 'gradient', text: 'text' };
+  const rows = fits.map((n) => {
+    const value = resolve(all[n], all);
+    return row(swatch(all[n]) ?? icon(signs[typeOf(value)] ?? 'braces'), n, value, n === now, use(`var(${n})`));
+  });
+  const list = el('div', { role: 'group' }, el('p', { className: 'title', textContent: 'Le tue variabili' }));
+  if (rows.length > 8) {
+    const none = el('p', { textContent: 'Nessuna con questo nome', hidden: true });
+    list.append(el('input', { type: 'search', placeholder: 'Cerca', ariaLabel: 'Cerca una variabile', oninput(e) {
+      const typed = e.target.value.trim().toLowerCase();
+      rows.forEach((b, i) => (b.hidden = !fits[i].toLowerCase().includes(typed)));
+      none.hidden = rows.some((b) => !b.hidden);
+    } }), none);
+  }
+  list.append(...rows);
+  if (!rows.length) list.append(el('p', { textContent: 'Nessuna adatta a questo campo' }));
+  out.push(list, el('div', { role: 'group' }, menuItem('gear', 'Variabili globali', () => {
+    $('var-menu').hidePopover();
+    showVariables(true);
+  })));
+  return out;
+}
+
+function editVariable(name) {
+  showVariables(true);
+  const row = $('var-list').querySelector(`[data-name="${CSS.escape(name)}"]`);
+  row?.scrollIntoView({ block: 'center' });
+  // After the menu has given the focus back.
+  setTimeout(() => row?.querySelector('.in input:not([type=color])')?.focus());
+}
+
+/** To the right of an item, to its left when there is no room, or under it on a small screen. */
+function beside(menu, item) {
+  const [at, box] = [item.getBoundingClientRect(), $('var-menu').getBoundingClientRect()];
+  const [w, h] = [menu.offsetWidth, menu.offsetHeight];
+  const right = box.right + 4 + w <= innerWidth - 8;
+  const left = box.left - 4 - w >= 8;
+  const x = right ? box.right + 4 : left ? box.left - 4 - w : innerWidth - w - 8;
+  const y = right || left ? at.top - 6 : at.bottom + 2;
+  menu.style.left = `${Math.max(8, x)}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, innerHeight - h - 8))}px`;
+}
+$('var-sub').addEventListener('toggle', (e) => {
+  if (e.newState === 'closed' && !$('var-sub').matches(':popover-open')) $('var-sub').opener?.setAttribute('aria-expanded', 'false');
+});
+$('var-menu').onkeydown = (e) => {
+  const inSub = $('var-sub').contains(e.target);
+  const [step, typing] = [{ ArrowDown: 1, ArrowUp: -1 }[e.key], e.target.matches('input')];
+  if (step) {
+    e.preventDefault();
+    const items = [...$(inSub ? 'var-sub' : 'var-items').querySelectorAll('button, input')].filter((b) => !b.hidden);
+    items[(items.indexOf(document.activeElement) + step + items.length) % items.length]?.focus();
+  } else if (e.key === 'ArrowRight' && !inSub && e.target.open) {
+    e.preventDefault();
+    e.target.open();
+  } else if (e.key === 'ArrowLeft' && inSub && !typing) {
+    e.preventDefault();
+    const { opener } = $('var-sub');
+    $('var-sub').hidePopover();
+    opener.focus();
+  }
+};
+
+/** Shows beside a field's name the variable it takes its value from. */
+function tagVariable(row, label, raw, kind) {
+  const name = usedIn(raw);
   label.querySelector('small')?.remove();
-  const windows = type === 'color' && /^accentcolor/i.test(raw ?? '');
+  const windows = TAKES[kind] === 'color' && /^accentcolor/i.test(raw ?? '');
   if (name || windows) label.append(el('small', { textContent: name ?? 'di Windows' }));
   row.classList.toggle('uses', !!name || windows);
 }
@@ -1450,6 +2011,45 @@ $('raw').ontoggle = $('rawfilter').oninput = drawProps;
 themes = themeMenu({ $, el, icon, post, toast, showBy, read: () => text, write: (css) => replaceText(css, true, true) });
 
 useIndent(indent, false);
+
+// ---- Updates -------------------------------------------------------------------------------
+
+let about = {}; // { version, newer, auto, installed }
+function drawUpdate(m) {
+  about = m;
+  $('auto-update').checked = m.auto;
+  $('upgrade').hidden = !m.newer;
+  $('upgrade').lastElementChild.textContent = `Aggiorna a ${m.newer}`;
+  $('version').firstElementChild.textContent = m.newer ? `Hai la versione ${m.version}` : `Versione ${m.version}`;
+  $('check-update').textContent = m.newer ? `Aggiorna a ${m.newer}` : 'Controlla ora';
+}
+async function askUpdate(what) {
+  const r = await post(`/update/${what}`);
+  if (!r?.ok) return toast((await r?.text()) || 'Chisel non risponde: riaprilo'), null;
+  const m = await r.json();
+  drawUpdate(m);
+  return m;
+}
+async function upgrade() {
+  if (!about.installed) return void open('https://github.com/rkarmaaa/chisel/releases/latest', '_blank', 'noopener');
+  toast('Scarico la nuova versione. La barra torna com’era per qualche secondo.');
+  updating = true;
+  $('upgrade').disabled = $('check-update').disabled = true;
+  const done = await askUpdate('install');
+  if (!done) updating = $('upgrade').disabled = $('check-update').disabled = false;
+}
+$('upgrade').onclick = upgrade;
+$('check-update').onclick = async () => {
+  if (about.newer) return upgrade();
+  $('check-update').disabled = true;
+  const m = await askUpdate('check');
+  $('check-update').disabled = false;
+  if (m && !m.newer) $('version').firstElementChild.textContent = `Versione ${m.version}, la più recente`;
+};
+$('auto-update').onchange = async () => {
+  const on = $('auto-update').checked;
+  if (!(await askUpdate(on ? 'on' : 'off'))) $('auto-update').checked = !on;
+};
 
 // ---- Settings ------------------------------------------------------------------------------
 

@@ -6,7 +6,7 @@ import { resolve, rules, set, values, variables } from './sheet.js';
 const theme = (name, note, vars, extra = '', { r = 8, island = false } = {}) => ({
   name,
   // One rule for each element: the fields of the editor show the last one.
-  css: rules(extra).reduce((css, rule) => rule.decls.reduce((c, d) => set(c, rule.selector, d.name, d.value), css), `/* Tema Chisel: ${name} */
+  css: rules(extra).reduce((css, rule) => rule.decls.reduce((c, d) => set(c, rule.selector, d.name, d.value + (d.important ? ' !important' : '')), css), `/* Tema Chisel: ${name} */
 
 :root {
   /* ${note} */

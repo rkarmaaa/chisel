@@ -1,4 +1,5 @@
 // The CSS panel: CodeMirror, taught the elements and properties Chisel knows.
+import { SYMBOLS } from './symbols.js';
 import {
   acceptCompletion, autocompletion, bracketMatching, closeBrackets, closeBracketsKeymap, Compartment, completionKeymap, completionStatus, css,
   defaultKeymap, drawSelection, EditorState, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSelectionMatches, HighlightStyle,
@@ -19,8 +20,8 @@ export const PROPERTIES = {
   width: NUMBERS.size, height: NUMBERS.size, 'min-width': [], 'min-height': [], 'max-width': ['none'], 'max-height': ['none'],
   margin: NUMBERS.sides, padding: NUMBERS.sides, gap: ['4px'],
   opacity: ['0.5', '1'], display: ['none', 'block'], visibility: ['hidden', 'visible'],
-  transition: ['150ms', 'background 150ms', 'scale 200ms ease-out'], scale: ['0.9', '1.1'], translate: ['0px -2px'], rotate: ['45deg'],
-  icon: ['url("")'], content: ['""'],
+  transition: ['150ms', 'background 150ms', 'scale 200ms ease-out', 'scale 250ms cubic-bezier(0.34, 1.56, 0.64, 1)'], 'transform-origin': ['left top', '50% 100%'], scale: ['0.9', '1.1'], translate: ['0px -2px'], rotate: ['45deg'],
+  icon: ['url("")', ...Object.keys(SYMBOLS).map((s) => `symbol(${s}, #ffffff)`)], content: ['""'],
 };
 
 const color = (name) => `var(--code-${name})`;
@@ -33,6 +34,7 @@ const highlight = HighlightStyle.define([
   { tag: [tags.number, tags.unit], color: color('number') },
   { tag: [tags.color, tags.atom, tags.keyword], color: 'var(--accent)' },
   { tag: tags.string, color: color('string') },
+  { tag: tags.modifier, color: 'var(--gold)' },
   { tag: tags.comment, color: 'var(--faint)' },
 ]);
 
@@ -72,6 +74,8 @@ function suggestions(know) {
         options: Object.keys(PROPERTIES).map((label, i) => ({ label, boost: 60 - i, apply: applyProperty })),
       };
     }
+    const mark = context.matchBefore(/!\s*\w*/);
+    if (mark) return { from: mark.from, options: [{ label: '!important', apply: applyValue }], validFor: /^!\w*$/ };
     const word = context.matchBefore(/(?:var\(\s*)?[\p{L}\d_-]*/u);
     const inVar = word.text.startsWith('var(');
     const all = know.variables();

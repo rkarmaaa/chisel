@@ -4,7 +4,7 @@
 use crate::bindings::*;
 use crate::link::Link;
 use crate::tap::Target;
-use crate::{accent, startup, themes, tray};
+use crate::{accent, pictures, startup, themes, tray, update};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -31,6 +31,8 @@ const ASSETS: &[(&str, &str, &str)] = assets![
     "prettier.js" "text/javascript",
     "icons.js" "text/javascript",
     "sheet.js" "text/javascript",
+    "box.js" "text/javascript",
+    "symbols.js" "text/javascript",
     "themes.js" "text/javascript",
     "theme-menu.js" "text/javascript",
     "icon.svg" "image/svg+xml",
@@ -55,6 +57,8 @@ struct Hub {
     pages: Mutex<Vec<Sender<String>>>,
     css: Mutex<String>,
     status: Mutex<Value>,
+    /// A newer version, once one is found.
+    newer: Mutex<Option<update::Release>>,
 }
 
 pub fn run(options: Options) -> Result<(), String> {
@@ -70,9 +74,11 @@ pub fn run(options: Options) -> Result<(), String> {
         }
     };
     startup::stop_when_asked();
-    if startup::is_on() {
-        // Keep the copy that starts with Windows as new as this one.
-        _ = startup::install();
+    // A build made while working on Chisel must not become the one that starts with Windows.
+    if startup::is_on() && !cfg!(debug_assertions) {
+        // Keep the copy that starts with Windows as new as this one. If this one was installed, it is the one to
+        // start: updates replace it, and not a copy made before.
+        _ = if update::is_installed() { startup::set(true) } else { startup::install().map(|_| ()) };
     }
     let hub = Arc::new(Hub {
         options,
@@ -81,13 +87,14 @@ pub fn run(options: Options) -> Result<(), String> {
         pages: Mutex::default(),
         css: Mutex::new(css),
         status: Mutex::new(json!({ "t": "status", "ok": false, "message": "Mi collego alla barra" })),
+        newer: Mutex::default(),
     });
     let url = format!("http://localhost:{port}/");
     println!("Editor: {url}\nStile:  {}", hub.options.file.display());
     // Closing the terminal this was started from must not close Chisel.
     unsafe { _ = FreeConsole() };
 
-    for work in [Hub::keep_connected, Hub::keep_start_connected, Hub::watch_file, Hub::leave_when_unused] {
+    for work in [Hub::keep_connected, Hub::keep_start_connected, Hub::watch_file, Hub::leave_when_unused, Hub::look_for_updates] {
         let hub = hub.clone();
         std::thread::spawn(move || work(&hub));
     }
@@ -191,6 +198,37 @@ impl Hub {
         }
     }
 
+    fn look_for_updates(&self) {
+        if update::is_auto() && update::is_installed() && update::is_due() {
+            // Without a connection there is nothing to say: it will be there next time.
+            _ = self.find_update();
+        }
+    }
+
+    /// Looks for a newer version and tells the pages.
+    fn find_update(&self) -> Result<(), String> {
+        *self.newer.lock().unwrap() = update::check()?;
+        self.broadcast(&json!({ "t": "update", "update": self.about_updates() }).to_string());
+        Ok(())
+    }
+
+    fn about_updates(&self) -> Value {
+        let newer = self.newer.lock().unwrap().as_ref().map(|r| r.version.clone());
+        json!({ "version": update::VERSION, "newer": newer, "auto": update::is_auto(), "installed": update::is_installed() })
+    }
+
+    fn update(&self, what: &str) -> Result<(), String> {
+        match what {
+            "on" | "off" => update::set_auto(what == "on"),
+            "check" => self.find_update(),
+            "install" => {
+                let newer = self.newer.lock().unwrap().clone();
+                update::install(&newer.ok_or("Non ci sono versioni nuove")?, "editor")
+            }
+            _ => Err("Richiesta sconosciuta".into()),
+        }
+    }
+
     /// Once the editor is closed, the light mode takes over and this server goes away.
     fn leave_when_unused(&self) {
         if self.options.stay {
@@ -252,7 +290,7 @@ impl Hub {
         head.read_line(&mut line)?;
         let mut parts = line.split_whitespace();
         let (method, path) = (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string());
-        let (mut host, mut own, mut length) = (String::new(), false, 0usize);
+        let (mut host, mut own, mut length, mut from_page) = (String::new(), false, 0usize, false);
         loop {
             let mut line = String::new();
             if head.read_line(&mut line)? == 0 || line == "\r\n" {
@@ -264,6 +302,8 @@ impl Hub {
                     "content-length" => length = value.trim().parse().unwrap_or(0),
                     // Another site can't send this header without a permission we never give.
                     "x-chisel" => own = true,
+                    // Browsers write this one by themselves. It keeps other sites from finding out what is installed.
+                    "sec-fetch-site" => from_page = value.trim() == "same-origin",
                     _ => {}
                 }
             }
@@ -284,6 +324,24 @@ impl Hub {
                     Err(e) => reply(&stream, "400 Bad Request", "text/plain", e.as_bytes()),
                 }
             }
+            ("GET", picture) if from_page && picture.starts_with("/picture/") => {
+                let (kind, name) = picture["/picture/".len()..].split_once('/').unwrap_or_default();
+                let name = pictures::decode(name);
+                let found = match kind {
+                    "icon" => pictures::icon(&name),
+                    "file" => pictures::file(&name),
+                    "wallpaper" => pictures::wallpaper(),
+                    _ => None,
+                };
+                match found {
+                    Some((kind, bytes)) => reply_with(&stream, "200 OK", kind, "private, max-age=600", &bytes),
+                    None => reply(&stream, "404 Not Found", "text/plain", b""),
+                }
+            }
+            ("POST", what) if own && what.starts_with("/update/") => match self.update(&what["/update/".len()..]) {
+                Ok(()) => reply(&stream, "200 OK", "application/json", self.about_updates().to_string().as_bytes()),
+                Err(e) => reply(&stream, "500 Internal Server Error", "text/plain", e.as_bytes()),
+            },
             ("GET", _) => match ASSETS.iter().find(|(name, ..)| path == *name || path == "/" && *name == "/index.html") {
                 Some((name, kind, built_in)) => asset(&stream, kind, name, built_in),
                 None => reply(&stream, "404 Not Found", "text/plain", b""),
@@ -338,6 +396,7 @@ impl Hub {
             "text": *self.css.lock().unwrap(),
             "autostart": startup::is_on(),
             "accents": accents(),
+            "update": self.about_updates(),
         });
         _ = tx.send(start.to_string());
         _ = tx.send(self.status.lock().unwrap().to_string());
@@ -360,7 +419,7 @@ fn accents() -> Value {
 /// Keeps a copy of a picture beside the style, never replacing a different one.
 fn save_image(name: &str, bytes: &[u8]) -> Result<String, String> {
     let (stem, kind) = name.rsplit_once('.').ok_or("Il file non ha un'estensione")?;
-    if !["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"].contains(&kind.to_ascii_lowercase().as_str()) {
+    if !["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "svg"].contains(&kind.to_ascii_lowercase().as_str()) {
         return Err(format!("“.{kind}” non è un'immagine che Windows sa mostrare qui"));
     }
     // Only plain names: nothing that could lead to another folder.
@@ -389,11 +448,15 @@ fn asset(stream: &TcpStream, kind: &str, name: &str, built_in: &str) -> std::io:
     reply(stream, "200 OK", kind, live.as_deref().unwrap_or(built_in.as_bytes()))
 }
 
-fn reply(mut stream: &TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::Result<()> {
+fn reply(stream: &TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::Result<()> {
+    reply_with(stream, status, kind, "no-store", body)
+}
+
+fn reply_with(mut stream: &TcpStream, status: &str, kind: &str, keep: &str, body: &[u8]) -> std::io::Result<()> {
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
-         X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'\r\n\
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: {keep}\r\n\
+         X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'\r\n\
          Connection: close\r\n\r\n",
         body.len()
     )?;

@@ -38,6 +38,11 @@ const TAP: &[&str] = &[
     "Windows.UI.Xaml.Media.Animation.TimelineCollection",
     "Windows.UI.Xaml.Media.Animation.FillBehavior",
     "Windows.UI.Xaml.Media.Animation.DoubleAnimation",
+    "Windows.UI.Xaml.Media.Animation.DoubleAnimationUsingKeyFrames",
+    "Windows.UI.Xaml.Media.Animation.DoubleKeyFrameCollection",
+    "Windows.UI.Xaml.Media.Animation.DoubleKeyFrame",
+    "Windows.UI.Xaml.Media.Animation.LinearDoubleKeyFrame",
+    "Windows.UI.Xaml.Media.Animation.KeyTime",
     "Windows.UI.Xaml.Media.Animation.EasingFunctionBase",
     "Windows.UI.Xaml.Media.Animation.CubicEase",
     "Windows.UI.Xaml.Media.Animation.EasingMode",
@@ -58,6 +63,9 @@ const TAP: &[&str] = &[
     "Windows.UI.Composition.CompositionBackdropBrush",
     "Windows.UI.Composition.CompositionSurfaceBrush",
     "Windows.UI.Xaml.Media.LoadedImageSurface",
+    "Windows.UI.Xaml.Media.Imaging.SvgImageSource",
+    "Windows.UI.Xaml.Media.Imaging.BitmapImage",
+    "Windows.UI.Xaml.Controls.Image",
     "Windows.UI.Composition.CompositionLinearGradientBrush",
     "Windows.UI.Composition.CompositionColorGradientStopCollection",
     "Windows.UI.Xaml.Hosting.ElementCompositionPreview",
@@ -103,6 +111,13 @@ const HOST: &[&str] = &[
     "GetMessageW", "DispatchMessageW", "LoadIconW", "GetCursorPos", "SetForegroundWindow",
     "CreatePopupMenu", "AppendMenuW", "TrackPopupMenu", "DestroyMenu", "MF_STRING", "MF_CHECKED", "MF_SEPARATOR",
     "TPM_RETURNCMD", "TPM_RIGHTBUTTON", "TPM_BOTTOMALIGN",
+    // Icons of apps, for the preview of the Start menu
+    "SHCreateItemFromParsingName", "IShellItem", "IEnumShellItems", "IShellItemImageFactory", "BHID_EnumItems", "SIGDN_NORMALDISPLAY",
+    "SIGDN_PARENTRELATIVEPARSING", "SIIGBF_ICONONLY", "GetDIBits", "GetObjectW", "BITMAP", "CreateCompatibleDC", "DeleteDC", "DeleteObject", "CoTaskMemFree",
+    // Updates
+    "WinHttpOpen", "WinHttpConnect", "WinHttpOpenRequest", "WinHttpSendRequest", "WinHttpReceiveResponse", "WinHttpQueryHeaders",
+    "WinHttpReadData", "WinHttpCloseHandle", "WinHttpSetTimeouts", "WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY", "WINHTTP_FLAG_SECURE",
+    "WINHTTP_QUERY_STATUS_CODE", "WINHTTP_QUERY_FLAG_NUMBER", "BCryptHash", "BCRYPT_SHA256_ALG_HANDLE",
 ];
 
 fn main() {

@@ -50,6 +50,7 @@ const PATHS = {
   desktop: '<rect x="3" y="4.500" width="18" height="12" rx="2"/><path d="M9 20h6M12 16.500V20"/>',
   tray: '<path d="M4 14v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/><path d="M8 11h.01M12 11h.01M16 11h.01M8 6h.01M12 6h.01M16 6h.01" stroke-width="2.800"/>',
   caret: '<path d="m7 10 5 5 5-5"/>',
+  band: '<rect x="3.5" y="3.5" width="17" height="17" rx="3" opacity=".45"/><path d="M3.5 10V6.500a3 3 0 0 1 3-3h11a3 3 0 0 1 3 3V10z"/>',
   search: '<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',
   folder: '<path d="M3.500 18V6.500h6l2 2.500h9v9a1.500 1.500 0 0 1-1.500 1.500H5A1.500 1.500 0 0 1 3.500 18z"/>',
   user: '<circle cx="12" cy="8.500" r="4"/><path d="M4.500 20c.8-4 3.800-5.500 7.500-5.500s6.700 1.500 7.500 5.500"/>',
@@ -58,6 +59,13 @@ const PATHS = {
   edit: '<path d="m4 20 1-4L16.5 4.5a2 2 0 0 1 3 3L8 19Z"/>',
   save: '<path d="M5 4h11l3 3v13H5ZM8.5 4v5h6V4M8.5 20v-6h7v6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  spark: '<path d="M12 3c.8 5.4 3.6 8.200 9 9-5.400.8-8.200 3.600-9 9-.8-5.400-3.600-8.200-9-9 5.400-.8 8.200-3.600 9-9z"/>',
+  link: '<path d="M10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4M14 4h6v6M20 4l-9 9"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+  next: '<path d="m10 7 5 5-5 5"/>',
+  unlink: '<path d="M9.5 14.5 5.7 18.3M14 6.5l1.3-1.3a3.8 3.8 0 0 1 5.4 5.4L18 13.3M10 17.5l-1.3 1.3a3.8 3.8 0 0 1-5.4-5.4L6 10.7M4 4l16 16"/>',
+  pin: '<path d="M8.5 4h7M10 4v6l-3 4h10l-3-4V4M12 14v6.500"/>',
+  origin: '<rect x="4" y="4" width="16" height="16" rx="3" opacity=".45"/><circle cx="12" cy="12" r="2.500"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
 };
 

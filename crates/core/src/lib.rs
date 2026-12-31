@@ -6,4 +6,6 @@ mod colors;
 pub mod css;
 pub mod units;
 pub mod map;
+pub mod png;
+pub mod symbols;
 pub mod pipe;

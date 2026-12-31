@@ -5,6 +5,7 @@ use crate::{E_FAIL, S_OK, Shared, guard, paint, scene, server, ui};
 use crate::picker::{self, Picker};
 use chisel_core::css::{self, Decl, Sheet, short_type};
 use chisel_core::map::{self, Prop, Value};
+use chisel_core::symbols;
 use chisel_core::units::{self, Sizes};
 use serde_json::{Value as Json, json};
 use std::cell::RefCell;
@@ -34,6 +35,9 @@ fn is_button(ty: &str) -> bool {
     let item = matches!(name, "GridViewItem" | "ListViewItem");
     item || !ty.starts_with("Windows.") && (name.ends_with("Button") || name.ends_with("IconView"))
 }
+
+/// The strip behind the search box of the Start menu. Windows leaves it empty, so there is a box of ours to style.
+pub const SEARCH_AREA: &str = "SearchArea";
 
 /// Icon fonts keep their symbols in Unicode's private use area.
 fn is_symbol(text: &str) -> bool {
@@ -147,6 +151,13 @@ fn play(target: &DependencyObject, changes: &[(&str, f64, f64)], motion: map::Mo
     let time = span(motion.ms);
     let story = Storyboard::new()?;
     for &(name, from, to) in changes.iter().filter(|(_, from, to)| from != to) {
+        if matches!(motion.ease, map::Ease::Bezier(_)) {
+            let line = bent(from, to, motion)?;
+            Storyboard::SetTarget(&line, target)?;
+            Storyboard::SetTargetProperty(&line, name)?;
+            story.Children()?.Append(&line)?;
+            continue;
+        }
         let a = DoubleAnimation::new()?;
         a.SetFrom(Some(from))?;
         a.SetTo(Some(to))?;
@@ -167,6 +178,28 @@ fn play(target: &DependencyObject, changes: &[(&str, f64, f64)], motion: map::Mo
         story.Children()?.Append(&line)?;
     }
     story.Begin()
+}
+
+/// XAML's own splines can't go past the end and come back, so the curve is made of short straight steps.
+fn bent(from: f64, to: f64, motion: map::Motion) -> windows_core::Result<Timeline> {
+    let a = DoubleAnimationUsingKeyFrames::new()?;
+    let frames = a.KeyFrames()?;
+    let steps = (motion.ms / 12.0).ceil().clamp(8.0, 90.0) as usize;
+    for i in 0..=steps {
+        let time = i as f32 / steps as f32;
+        let along = match i {
+            0 => 0.0,
+            i if i == steps => 1.0,
+            _ => motion.ease.at(time),
+        };
+        let frame: DoubleKeyFrame = LinearDoubleKeyFrame::new()?.cast()?;
+        frame.SetKeyTime(KeyTime { time_span: span(motion.ms * time) })?;
+        frame.SetValue(from + (to - from) * f64::from(along))?;
+        frames.Append(&frame)?;
+    }
+    let line: Timeline = a.cast()?;
+    line.SetFillBehavior(FillBehavior::Stop)?;
+    Ok(line)
 }
 
 /// What a property held before Chisel touched it.
@@ -214,6 +247,9 @@ pub struct State {
     widths: HashMap<Handle, (FrameworkElement, i64)>,
     /// By the box they lie beneath.
     plates: HashMap<Handle, Plate>,
+    /// The box behind the search field, and what holds it.
+    search_area: Option<(Panel, UIElement)>,
+    start_menu: bool,
     /// How big Windows makes each element, known while the sheet has lengths relative to it.
     natural: HashMap<Handle, (f32, f32)>,
     /// Elements to hear from when their size changes: windows, and what has no size yet.
@@ -285,6 +321,8 @@ impl State {
             watches: HashMap::new(),
             plates: HashMap::new(),
             widths: HashMap::new(),
+            search_area: None,
+            start_menu: false,
             natural: HashMap::new(),
             sized: HashMap::new(),
             dirty: HashSet::new(),
@@ -345,6 +383,9 @@ impl State {
         self.sized.remove(&handle);
         self.plates.remove(&handle);
         self.release_width(handle);
+        if self.name_of(handle) == SEARCH_AREA {
+            self.search_area = None;
+        }
         if let Some(n) = self.nodes.remove(&handle) {
             for c in n.children {
                 if self.nodes.get(&c).is_some_and(|c| c.parent == handle) {
@@ -356,6 +397,9 @@ impl State {
 
     pub fn settle(&mut self) {
         self.settling = false;
+        if self.start_menu {
+            self.add_search_area();
+        }
         let dirty = std::mem::take(&mut self.dirty);
         if !self.sheet.rules.is_empty() {
             let mut done = HashSet::new();
@@ -371,7 +415,7 @@ impl State {
         unsafe { self.diag.GetIInspectableFromHandle(h) }.ok()?.cast().ok()
     }
 
-    fn title(&self, h: Handle) -> Option<String> {
+    pub fn title(&self, h: Handle) -> Option<String> {
         let e: DependencyObject = self.element(h)?;
         AutomationProperties::GetName(&e).ok().map(|s| s.to_string()).filter(|s| !s.is_empty())
     }
@@ -525,6 +569,10 @@ impl State {
         let start = std::time::Instant::now();
         self.sheet = css::parse(text);
         self.sheet.keep(start_menu);
+        self.start_menu = start_menu;
+        if start_menu {
+            self.add_search_area();
+        }
         self.brushes.clear();
         self.problems = self.sheet.errors.iter().map(|e| (e.line, e.message.clone())).collect();
         // Windows draws nothing for a picture that isn't there, and doesn't say so.
@@ -643,11 +691,10 @@ impl State {
                 self.tell_when_sized(w);
             }
             let known = |d: &Decl| {
-                let of_itself = matches!(&*d.name, "translate" | "border-radius");
-                view.is_some() && if of_itself { own.is_some() } else { around.is_some() }
+                view.is_some() && if units::of_itself(&d.name) { own.is_some() } else { around.is_some() }
             };
             let follows = decls.iter().any(|d| {
-                units::needs_sizes(&d.name, &d.value) && (matches!(&*d.name, "translate" | "border-radius") || !known(d))
+                units::needs_sizes(&d.name, &d.value) && (units::of_itself(&d.name) || !known(d))
             });
             decls.retain(|d| !units::needs_sizes(&d.name, &d.value) || known(d));
             if follows {
@@ -664,8 +711,84 @@ impl State {
         }
     }
 
+    /// Puts a box behind the search field, over the whole width of the menu. Empty, it changes nothing.
+    fn add_search_area(&mut self) {
+        // The tree says whether it is there. Windows can take it away without telling: it goes in again then.
+        if self.nodes.values().any(|n| &*n.name == SEARCH_AREA) {
+            return;
+        }
+        let Some(button) = self.nodes.iter().find(|(_, n)| &*n.name == "SearchBoxToggleButton").map(|(h, _)| *h) else { return };
+        let Some(row) = self.nodes.get(&button).map(|n| n.parent) else { return };
+        let Some(content) = self.nodes.get(&row).map(|n| n.parent).filter(|c| self.name_of(*c) == "MainContent") else { return };
+        self.drop_search_area();
+        if let Err(e) = self.insert_search_area(row, content) {
+            server::emit(json!({ "t": "error", "message": format!("Non riesco a preparare la fascia della ricerca: {}", e.message()) }));
+        }
+        // What is below looks different once the strip is empty.
+        let below = self.nodes.iter().find(|(_, n)| &*n.name == "AcrylicOverlay").map(|(h, _)| *h);
+        self.dirty.extend(below);
+    }
+
+    fn insert_search_area(&mut self, row: Handle, content: Handle) -> windows_core::Result<()> {
+        let panel: Panel = self.element(content).ok_or(E_FAIL)?;
+        let row: FrameworkElement = self.element(row).ok_or(E_FAIL)?;
+        let children = panel.Children()?;
+        let mut at = 0;
+        if !children.IndexOf(&row.cast::<UIElement>()?, &mut at)? {
+            return Err(E_FAIL.into());
+        }
+        let border = Border::new()?;
+        // With a background, even one nobody sees, it can be picked.
+        border.SetBackground(&SolidColorBrush::CreateInstanceWithColor(Color::default())?)?;
+        let border: FrameworkElement = border.cast()?;
+        border.SetName(SEARCH_AREA)?;
+        Grid::SetRow(&border, Grid::GetRow(&row)?)?;
+        Grid::SetColumnSpan(&border, 99)?;
+        let border: UIElement = border.cast()?;
+        border.SetIsHitTestVisible(false)?;
+        children.InsertAt(at, &border)?;
+        self.search_area = Some((panel, border));
+        // XAML has reported the new element by now.
+        self.drain();
+        Ok(())
+    }
+
+    /// The strip is only seen because Windows lightens everything below it. So whoever wants no strip wants that to go
+    /// too, and the whole menu gets the one background it was given.
+    fn no_strip(&self) -> Option<[Decl; 2]> {
+        let area = *self.nodes.iter().find(|(_, n)| &*n.name == SEARCH_AREA)?.0;
+        let own = self.sheet.cascade(&View(self, area, States::Current)).into_iter().rfind(|d| d.name.starts_with("background"))?;
+        let make = |name: &str, value: &str| Decl { name: name.into(), value: value.into(), line: own.line, important: false };
+        map::is_clear(&own.value).then(|| [make("background", "transparent"), make("border-width", "0px")])
+    }
+
+    fn drop_search_area(&mut self) {
+        let Some((panel, border)) = self.search_area.take() else { return };
+        let mut at = 0;
+        if let Ok(children) = panel.Children()
+            && children.IndexOf(&border, &mut at).unwrap_or(false)
+        {
+            _ = children.RemoveAt(at);
+        }
+    }
+
+    /// Its upper corners are those of the menu, less the border around it.
+    fn search_corners(&self) -> Option<Decl> {
+        let menu = *self.nodes.iter().find(|(_, n)| &*n.name == "AcrylicBorder")?.0;
+        let own = self.sheet.cascade(&View(self, menu, States::Current)).into_iter().rfind(|d| d.name == "border-radius");
+        let usual = || self.radius(menu);
+        // One relative to the menu's size would mean another size here.
+        let value = own.map(|d| d.value.clone()).filter(|v| !v.contains(['%', 'v', 'e'])).or_else(usual)?;
+        let corners: Vec<f32> = value.split_whitespace().filter_map(|c| c.trim_end_matches("px").parse().ok()).collect();
+        let left = corners.first()?;
+        let [left, right] = [left, corners.get(1).unwrap_or(left)].map(|c| (c - 1.0).max(0.0));
+        Some(Decl { name: "border-radius".into(), value: format!("{left}px {right}px 0px 0px"), ..Decl::default() })
+    }
+
     /// Puts every element back and forgets the style sheet.
     pub fn reset(&mut self) {
+        self.start_menu = false;
+        self.drop_search_area();
         self.stop_picking();
         self.sheet = Sheet::default();
         self.brushes.clear();
@@ -823,7 +946,7 @@ impl State {
         })
     }
 
-    fn ancestors(&self, h: Handle) -> impl Iterator<Item = Handle> {
+    pub fn ancestors(&self, h: Handle) -> impl Iterator<Item = Handle> {
         std::iter::successors(self.nodes.get(&h).map(|n| n.parent), |p| self.nodes.get(p).map(|n| n.parent))
             .take_while(|p| self.nodes.contains_key(p))
     }
@@ -832,16 +955,17 @@ impl State {
     /// draw for their button, and text inherits.
     fn declarations(&self, h: Handle) -> Vec<Decl> {
         let Some(node) = self.nodes.get(&h) else { return vec![] };
-        let of = |h: Handle| self.sheet.cascade(&View(self, h, States::Current));
-        let mut parts: Vec<&Decl> = vec![];
+        let of = |h: Handle| self.sheet.cascade(&View(self, h, States::Current)).into_iter().cloned();
+        let mut parts: Vec<Decl> = vec![];
         let mut hidden = None;
-        let mut usual = None;
+        let mut usual = vec![];
         let own = of(h);
 
         if short_type(&node.ty) == "TextBlock" {
             let around: Vec<_> = self.ancestors(h).collect();
             for a in around.into_iter().rev() {
-                parts.extend(of(a).into_iter().filter(|d| map::is_inherited(&d.name)));
+                // As in CSS, what is inherited never wins over what is said of the text itself.
+                parts.extend(of(a).filter(|d| map::is_inherited(&d.name)).map(|d| Decl { important: false, ..d }));
             }
             parts.extend(own);
             // Symbols are letters of a special font, and turn into empty boxes in any other.
@@ -851,10 +975,10 @@ impl State {
         } else {
             let button = self.ancestors(h).find(|a| self.nodes.get(a).is_some_and(|n| is_button(&n.ty)));
             let surface = button.and_then(|b| self.surface(b, 4));
-            let boxes = |h: Handle| of(h).into_iter().filter(|d| map::is_box(&d.name) || d.name == "transition");
+            let boxes = |h: Handle| of(h).filter(|d| map::is_box(&d.name) || d.name == "transition");
             match (button, surface) {
                 _ if is_button(&node.ty) && self.surface(h, 4).is_some() => {
-                    parts.extend(own.into_iter().filter(|d| !map::is_box(&d.name)));
+                    parts.extend(own.filter(|d| !map::is_box(&d.name)));
                 }
                 (Some(b), Some(s)) if s == h => {
                     let plate = self.plate(h).is_some();
@@ -865,27 +989,35 @@ impl State {
                     };
                     let now = background(States::Current);
                     if plate && now.is_some_and(|d| matches!(&*d.value, "none" | "transparent") || Some(d) != background(States::None)) {
-                        hidden = Some(Decl { name: "opacity".into(), value: "0".into(), line: now.map_or(0, |d| d.line) });
+                        hidden = Some(Decl { name: "opacity".into(), value: "0".into(), line: now.map_or(0, |d| d.line), important: true });
                     }
                     parts.extend(boxes(b).chain(own).filter(|d| !plate || !(map::is_box(&d.name) || d.name == "transition") || d.name == "border-radius"));
                 }
                 (Some(b), Some(s)) if self.plate(s) == Some(h) => {
                     // It stands in for the box of Windows, so it starts with the same corners.
                     if let Some(value) = self.plates.get(&s).and_then(|p| p.radius.clone()) {
-                        usual = Some(Decl { name: "border-radius".into(), value, line: 0 });
+                        usual.push(Decl { name: "border-radius".into(), value, ..Decl::default() });
                     }
                     parts.extend(boxes(b).chain(boxes(s)).chain(own));
                 }
-                _ => parts.extend(own),
+                _ => {
+                    if &*node.name == SEARCH_AREA {
+                        usual.extend(self.search_corners());
+                    }
+                    if &*node.name == "AcrylicOverlay" {
+                        usual.extend(self.no_strip().into_iter().flatten());
+                    }
+                    parts.extend(own);
+                }
             }
             parts.retain(|d| !map::is_inherited(&d.name));
         }
 
         let mut out: Vec<Decl> = hidden.into_iter().chain(usual).collect();
         for d in parts {
-            out.retain(|o| o.name != d.name);
-            out.push(d.clone());
+            css::add(&mut out, d);
         }
+        out.sort_by_key(|d| d.important);
         out
     }
 
@@ -895,14 +1027,25 @@ impl State {
             _ = self.add_plate(h);
         }
         let mut decls = self.declarations(h);
+        let grown = self.grown(h, &mut decls);
         self.resolve_lengths(h, &mut decls);
         let Some(node) = self.nodes.get(&h) else { return };
-        if decls.is_empty() && node.applied.is_empty() {
+        if decls.is_empty() && node.applied.is_empty() && grown.is_none() {
             return;
         }
         let (mut props, errors) = map::map(&decls.iter().collect::<Vec<_>>(), &node.ty);
         if &*node.name == "RunningIndicator" {
             map::hold_indicator(&mut props);
+        }
+        if let Some((by, line)) = grown {
+            if !props.iter().any(|p| p.name == map::TRANSFORM) {
+                props.push(Prop { name: map::TRANSFORM.into(), value: Value::Transform(map::Transform::default()), line });
+            }
+            for p in &mut props {
+                if let Value::Transform(t) = &mut p.value {
+                    t.scale = (t.scale.0 * by, t.scale.1 * by);
+                }
+            }
         }
         let stale: Vec<_> = node.applied.keys().filter(|k| !props.iter().any(|p| p.name == **k)).cloned().collect();
         self.problems.extend(errors.into_iter().map(|e| (e.line, e.message)));
@@ -921,6 +1064,44 @@ impl State {
         if self.nodes.get(&h).is_some_and(|n| &*n.name == "RunningIndicator" && n.applied.contains_key("Width")) {
             self.hold_width(h);
         }
+    }
+
+    /// A picture with another size in some state, such as an icon under the pointer. A new size would take its place at
+    /// once, and Windows would slide it there while the rest of the transition is still on its way. So the picture
+    /// keeps the size it has in no state, and is drawn larger around its middle: by how much, and because of which line.
+    fn grown(&mut self, h: Handle, decls: &mut Vec<Decl>) -> Option<(f32, usize)> {
+        if short_type(&self.nodes.get(&h)?.ty) != "Image" {
+            return None;
+        }
+        let is_side = |d: &Decl| matches!(&*d.name, "width" | "height");
+        let mut now: Vec<Decl> = decls.iter().filter(|d| is_side(d)).cloned().collect();
+        let mut usual: Vec<Decl> = self.sheet.cascade(&View(self, h, States::None)).into_iter().filter(|d| is_side(d)).cloned().collect();
+        let value = |all: &[Decl], name: &str| all.iter().find(|d| d.name == name).map(|d| d.value.clone());
+        if ["width", "height"].iter().all(|n| value(&now, n) == value(&usual, n)) {
+            return None;
+        }
+        decls.retain(|d| !is_side(d));
+        decls.extend(usual.iter().cloned());
+        let line = now.first().map_or(0, |d| d.line);
+        self.resolve_lengths(h, &mut now);
+        self.resolve_lengths(h, &mut usual);
+        let px = |all: &[Decl], name: &str| value(all, name)?.trim_end_matches("px").parse::<f32>().ok();
+        let mut by = None::<f32>;
+        for (name, prop) in [("width", "Width"), ("height", "Height")] {
+            // Left from a style that has just been changed, it isn't the size Windows gives.
+            if value(&usual, name).is_none() {
+                self.restore(h, prop);
+            }
+            let e: FrameworkElement = self.element(h)?;
+            let (set, drawn) = if name == "width" { (e.Width(), e.ActualWidth()) } else { (e.Height(), e.ActualHeight()) };
+            let windows = [set, drawn].into_iter().filter_map(|n| n.ok()).find(|n| n.is_finite() && *n > 0.0).map(|n| n as f32);
+            let from = px(&usual, name).or(windows).filter(|n| *n > 0.0);
+            if let (Some(to), Some(from)) = (px(&now, name), from) {
+                // The whole picture has to fit in the new size.
+                by = Some(by.map_or(to / from, |b| b.min(to / from)));
+            }
+        }
+        by.map(|by| (by.max(0.0), line))
     }
 
     /// Windows sets the width of a running dot anew whenever its app comes to the front or leaves.
@@ -979,6 +1160,7 @@ impl State {
             let original = if first { self.original(h, &kind, sources) } else { Original::Unset };
             let bad = |_: windows_core::Error| format!("{ty}.{} non accetta questo valore", p.name);
             let value = match &p.value {
+                Value::Svg(source) => self.drawing(source).map_err(|e| format!("Non riesco a disegnare questa icona: {e}"))?,
                 Value::Paint(paint) => self.brush(h, paint).map_err(|e| format!("Questo sfondo non funziona: {}", e.message()))?,
                 Value::Text { ty, text: source } => {
                     let class = ty.unwrap_or(&kind.ty);
@@ -998,6 +1180,27 @@ impl State {
             }
         }
         Ok(())
+    }
+
+    /// XAML makes a picture of an SVG only when told to, never from a plain path.
+    fn drawing(&self, source: &str) -> Result<Handle, String> {
+        let make = |svg: &str| {
+            let image = SvgImageSource::new()?;
+            // Without a size of its own Windows refuses to draw it, and says only “Other”.
+            image.SetRasterizePixelWidth(64.0)?;
+            image.SetRasterizePixelHeight(64.0)?;
+            image.SetSourceAsync(&paint::stream(svg.as_bytes())?)?.when(|status| {
+                if status != Ok(SvgImageSourceLoadStatus::Success) {
+                    server::emit(json!({ "t": "error", "message": "Windows non riesce a disegnare questo SVG: prova con un PNG" }));
+                }
+            })?;
+            unsafe { self.diag.RegisterInstance(&image.cast::<IInspectable>()?) }
+        };
+        if source.starts_with('<') {
+            return make(source).map_err(|e| e.message());
+        }
+        let file = std::fs::read(source).map_err(|e| e.to_string())?;
+        make(&symbols::fit(&String::from_utf8_lossy(&file))).map_err(|e| e.message())
     }
 
     fn brush(&mut self, h: Handle, paint: &map::Paint) -> windows_core::Result<Handle> {
@@ -1096,8 +1299,7 @@ impl State {
         new.SetTranslateX(t.translate.0.into())?;
         new.SetTranslateY(t.translate.1.into())?;
         new.SetRotation(t.rotate.into())?;
-        // Around the middle, like CSS.
-        e.SetRenderTransformOrigin(Point { x: 0.5, y: 0.5 })?;
+        e.SetRenderTransformOrigin(Point { x: t.origin.0, y: t.origin.1 })?;
         e.SetRenderTransform(&new)?;
         if let Some(before) = before {
             let after = [t.scale.0, t.scale.1, t.translate.0, t.translate.1, t.rotate].map(f64::from);

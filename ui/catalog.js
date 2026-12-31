@@ -52,21 +52,29 @@ export const CATALOG = [
     { name: 'Sfondo del menu', icon: 'bar', sel: 'StartMenu #AcrylicBorder', show: ['fill', 'glass', 'border', 'look'] },
     { name: 'Tutti i testi', icon: 'text', sel: 'StartMenu', show: ['text'] },
     { name: 'Campo di ricerca', icon: 'search', sel: 'StartMenu #SearchBoxToggleButton #BorderElement', show: ['fill', 'border', 'look'] },
+    { name: 'Icona di ricerca', icon: 'search', sel: 'StartMenu #SearchIconOn, StartMenu #SearchIconOff', hide: ['size'], show: ['image', 'icon', 'move', 'look'], symbols: true, twins: true },
+    { name: 'Testo della ricerca', icon: 'text', sel: 'StartMenu #PlaceholderText', show: ['text', 'look'] },
+    { name: 'Fascia della ricerca', icon: 'band', sel: 'StartMenu #SearchArea', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'look'] },
+    { name: 'Sfondo sotto la ricerca', icon: 'bar', sel: 'StartMenu #AcrylicOverlay', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'border', 'look'] },
     { name: 'Riquadri delle app fissate', icon: 'app', sel: 'StartMenu #PinnedList GridViewItem #ContentBorder', show: ['fill', 'border', 'look'] },
     { name: 'Icone delle app fissate', icon: 'image', sel: 'StartMenu #PinnedList #Logo', show: ['icon', 'move', 'look'] },
     { name: 'Nomi delle app fissate', icon: 'text', sel: 'StartMenu #PinnedList #DisplayName', show: ['text', 'look'] },
     { name: 'Consigliati', icon: 'clock', sel: 'StartMenu #TopLevelSuggestionsRoot', show: ['look'] },
     { name: 'Gruppi di tutte le app', icon: 'folder', sel: 'StartMenu CategoryControl', show: ['move', 'look'] },
     { name: 'Icone di tutte le app', icon: 'image', sel: 'StartMenu #AllAppsTileLogo', show: ['icon', 'move', 'look'] },
+    { name: 'Scelta della visualizzazione', icon: 'app', sel: 'StartMenu #ViewSelectionButton', show: ['fill', 'border', 'look'] },
     { name: 'Riga in basso', icon: 'line', sel: 'StartMenu #RootPanel', show: ['fill', 'text', 'look'] },
+    { name: 'Pulsante di spegnimento', icon: 'power', sel: 'StartMenu NavigationPaneButton#PowerButton', show: ['fill', 'border', 'look'], states: ['hover', 'pressed'] },
     { name: 'Nome utente', icon: 'user', sel: 'StartMenu #UserTileNameText', show: ['text', 'look'] },
   ]],
 ];
 
 export const short = (type) => type.split('.').at(-1);
 
-/** Does a “Type #name” selector match? `path` goes from the root to the element itself. */
-export function matches(selector, path) {
+/** Does a “Type #name” selector match, or one of several? `path` goes from the root to the element itself. */
+export const matches = (selector, path) => selector.split(', ').some((one) => matchesOne(one, path));
+
+function matchesOne(selector, path) {
   const parts = selector.split(' ').map((p) => p.match(/^([\w-]*)(?:#([\w-]+))?$/)).filter(Boolean);
   const fits = (n, [, type, id]) => (!type || short(n.ty) === type) && (!id || n.id === id);
   // The two are drawn apart and share names, so a selector is for one or the other.

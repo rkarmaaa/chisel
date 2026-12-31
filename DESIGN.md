@@ -34,6 +34,7 @@ Defined in `:root` as `light-dark(light, dark)`. Always use the variable, and al
 | `--side` | `#f7f7f7` | `#0a0a0a` | side panels and code |
 | `--raise` | `#ececec` | `#212121` | fields, hover, current row |
 | `--line` | `#e2e2e2` | `#262626` | dividing rules |
+| `--thumb` | `#c9c9c9` | `#3a3a3a` | scroll bars: a line of 4px, everywhere |
 | `--text` | `#171717` | `#ededed` | titles, values that are set |
 | `--quiet` | `#5e5e5e` | `#a3a3a3` | labels, buttons |
 | `--faint` | `#737373` | `#808080` | hints, counts, icons at rest |
@@ -72,11 +73,19 @@ Draw them in `ui/icons.js` on a 24px grid, stroke 1.7, round ends, no fill. Show
   Changing the unit converts the value, so nothing moves.
 - Arrow keys, and the wheel once the field is clicked, change a number: Shift ×10, Alt ×0.1. Clicking a field selects all of it. An empty field removes the value.
 - Every color has its opacity beside it.
-- Clicking a field's name offers variables, Windows' accent color, finding the value in the code, and removing it.
+- Clicking a field's name opens its menu: the variables that fit in a submenu, then making, editing or detaching one,
+  finding the value in the code and removing it. A field that is part of a value (one filter, one side, one color of a
+  gradient) says how to read and write its part with `f.read` and `f.put`, so variables work there too.
+- `!important` is one pin for each line, at its right end, and only where the line has a value: never one for each field.
+- A curve is always shown by its own drawing (`curveIcon`), in the list as in the field.
+- Pointing at the drawing of the Start menu lights up what a click would choose, with its name. It goes by the places of
+  the elements (`findTargets`), because many of them draw nothing.
 - Every change can be undone with Ctrl+Z, in the fields and in the code: there is a single history, in `app.js`.
 - Global variables are grouped by type: Windows' accent first and always there, then colors, sizes, times, text, custom.
 - A reload brings back the same element, state, panels, scroll and undo history, and no change is ever lost.
 - A theme is a file of the user's. Nothing replaces a style that isn't saved in one without asking.
+- The measures of an element are drawn as in a browser's inspector (`ui/box.js`). They can be folded into one line, or
+  hidden and brought back in the settings.
 - Everything works from the keyboard, with a visible focus, in light and dark, and down to 375px wide.
 
 ## Adding things
@@ -90,12 +99,15 @@ Selectors for the Start menu begin with `StartMenu`.
 
 **A state:** `State` in `crates/core/src/css.rs`, `STATES` in `ui/catalog.js`, `docs/css.md`.
 
+**A symbol for `icon: symbol()`:** a line in `ui/symbols.js`. The editor and `crates/core/src/symbols.rs` both read it.
+
 **An included theme:** `ui/themes.js`. All share one set of rules and differ in their variables. One rule per element:
 the fields show the last one. Try it on the bar and in the Start menu.
 
 **A file for the page:** also list it in `ASSETS` (`crates/host/src/server.rs`), or the final program won't serve it.
 
-**A dependency:** only for the editor, bundled into a file in `ui/`. Nothing from the network at run time.
+**A dependency:** only for the editor, bundled into a file in `ui/`. Nothing from the network at run time,
+except looking for a new version of Chisel (`update.rs`), which the user can turn off.
 
 ## Mistakes already made
 
@@ -112,6 +124,10 @@ the fields show the last one. Try it on the bar and in the Start menu.
 - Text in the page comes from Windows and from files: use `textContent`, never `innerHTML`.
 - The Start menu closes when the editor gets a click, and isn't redrawn while closed. `scene.rs` reads its elements and
   `ui/preview.js` draws them. A picture taken with `RenderTargetBitmap` never arrives while it is closed.
+- The strip behind the search box isn't an element of Windows': Chisel adds an empty one, `SearchArea`, and takes it away.
+- XAML draws an SVG only with `RasterizePixelWidth` and `Height` set, and otherwise fails with nothing but “Other”. An SVG
+  with its own width and height stays that small, so `symbols::fit` takes them away.
+- The programs an icon stands for are known by name only. The editor asks `pictures.rs` for them, never the tap.
 - No window of ours can lie over the Start menu, so the picker covers it with an element of its own (`Veil`), named
   `ChiselCover` so that nothing else counts it.
 - XAML's own opacity transition is ignored by the taskbar, so Chisel animates opacity itself (`fade_opacity`).
@@ -126,7 +142,7 @@ the code or in a commit may contain their e-mail address or the path of their fo
 
 1. `cargo test`, `cargo clippy --all-targets`, and `node --test` in `ui`.
 2. On the real bar: the change shows, and after `chisel stop` the bar is identical to before.
-3. Measure `chisel run`: about 2.5 MB of private memory and no CPU while idle.
+3. Measure `chisel run`: about 2.5 MB of private memory and no CPU while idle. It must not load `winhttp.dll`.
 4. Look at the editor in light, dark and narrow.
 5. Never overwrite `~/.chisel/style.css`: test with another file (`chisel dev other.css`).
 6. Never simulate keys or open the Start menu while the user is at the computer: their typing ends up there.

@@ -1,0 +1,264 @@
+//! New versions, from the releases on GitHub. The light mode never comes here itself: once, a while after it starts, it
+//! runs `chisel update`, a process of its own that leaves as soon as it is done.
+
+use crate::bindings::*;
+use crate::startup;
+use serde_json::{Value, json};
+use std::ffi::c_void;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+use windows_core::{HSTRING, PCWSTR, w};
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+const DOWNLOADS: &str = "https://github.com/rkarmaaa/chisel/releases/download/";
+const DAY: u64 = 24 * 60 * 60;
+const MAX_SIZE: usize = 64 << 20;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Release {
+    pub version: String,
+    /// On github.com.
+    path: String,
+    sha256: String,
+}
+
+// ---- What is remembered -------------------------------------------------------------------
+
+fn file() -> Option<PathBuf> {
+    Some(startup::home().ok()?.join("update.json"))
+}
+
+fn memory() -> Value {
+    file().and_then(|f| serde_json::from_slice(&std::fs::read(f).ok()?).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
+}
+
+fn remember(name: &str, value: Value) -> Result<(), String> {
+    let mut m = memory();
+    m[name] = value;
+    let file = file().ok_or("Non trovo la cartella di Chisel")?;
+    if let Some(folder) = file.parent() {
+        _ = std::fs::create_dir_all(folder);
+    }
+    std::fs::write(file, m.to_string()).map_err(|e| e.to_string())
+}
+
+/// On, unless the person turned it off.
+pub fn is_auto() -> bool {
+    memory()["auto"] != false
+}
+
+pub fn set_auto(on: bool) -> Result<(), String> {
+    remember("auto", json!(on))
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Once a day is enough, or when a new version is known and still waiting.
+pub fn is_due() -> bool {
+    let m = memory();
+    let last = m["checked"].as_u64().unwrap_or(0);
+    now().abs_diff(last) > DAY || m["latest"].as_str().is_some_and(|v| is_newer(v, VERSION))
+}
+
+/// Only a copy that the installer put there can be replaced by it.
+pub fn is_installed() -> bool {
+    std::env::current_exe().is_ok_and(|e| e.with_file_name("unins000.exe").exists())
+}
+
+// ---- Looking, downloading, installing -----------------------------------------------------
+
+/// The latest release, if it is newer than this one.
+pub fn check() -> Result<Option<Release>, String> {
+    let answer = get("api.github.com", "/repos/rkarmaaa/chisel/releases/latest", 4 << 20)?;
+    let release = read(&serde_json::from_slice(&answer).map_err(|_| "GitHub ha risposto in un modo che non capisco")?)?;
+    _ = remember("checked", json!(now()));
+    _ = remember("latest", json!(release.version));
+    Ok(Some(release).filter(|r| is_newer(&r.version, VERSION)))
+}
+
+fn read(m: &Value) -> Result<Release, String> {
+    let version = m["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
+    let setup = m["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with("-setup.exe")));
+    let of = |name: &str| setup.and_then(|s| s[name].as_str()).unwrap_or("");
+    let sha256 = of("digest").strip_prefix("sha256:").unwrap_or("").to_ascii_lowercase();
+    let url = of("browser_download_url");
+    if parse(&version).is_none() || !url.starts_with(DOWNLOADS) || sha256.len() != 64 {
+        return Err("L'ultima versione non ha un programma di installazione verificabile".into());
+    }
+    Ok(Release { version, path: url["https://github.com".len()..].into(), sha256 })
+}
+
+/// Puts the installer in Chisel's folder, unless it is there, and makes sure it is the published one.
+pub fn download(r: &Release) -> Result<PathBuf, String> {
+    let folder = startup::home()?.join("updates");
+    let path = folder.join(format!("Chisel-{}-setup.exe", r.version));
+    if std::fs::read(&path).is_ok_and(|b| sha256(&b) == r.sha256) {
+        return Ok(path);
+    }
+    let bytes = get("github.com", &r.path, MAX_SIZE)?;
+    if sha256(&bytes) != r.sha256 {
+        return Err("Il file scaricato non è quello pubblicato, quindi non lo installo".into());
+    }
+    // Those of older versions are of no use any more.
+    _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| format!("Non riesco a salvare l'aggiornamento: {e}"))?;
+    Ok(path)
+}
+
+/// Starts the installer, which closes Chisel, replaces it and opens it again as `reopen` says.
+pub fn install(r: &Release, reopen: &str) -> Result<(), String> {
+    if !is_installed() {
+        return Err("Questa copia non viene dal programma di installazione: scarica la nuova versione da GitHub".into());
+    }
+    let setup = download(r)?;
+    // The choices made since the first installation stay as they are.
+    std::process::Command::new(setup)
+        .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/MERGETASKS=!autostart,!desktopicon"])
+        .arg(format!("/REOPEN={reopen}"))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Non riesco ad aprire l'aggiornamento: {e}"))
+}
+
+/// `chisel update`: what the light mode does by itself.
+pub fn run_quietly() -> Result<(), String> {
+    if !is_auto() || !is_installed() || !is_due() {
+        return Ok(());
+    }
+    let Some(release) = check()? else {
+        // This may be the new version: its installer has done its job.
+        _ = std::fs::remove_dir_all(startup::home()?.join("updates"));
+        return Ok(());
+    };
+    // A version that couldn't be installed must not close Chisel again at every start.
+    if memory()["tried"] == release.version.as_str() {
+        return Ok(());
+    }
+    download(&release)?;
+    // The editor may have been opened in the meantime. There, the person chooses when.
+    if std::net::TcpStream::connect(("127.0.0.1", crate::PORT)).is_ok() {
+        return Ok(());
+    }
+    remember("tried", json!(release.version))?;
+    install(&release, "run")
+}
+
+fn parse(v: &str) -> Option<[u32; 3]> {
+    let n = v.split('.').map(|n| n.parse().ok()).collect::<Option<Vec<_>>>()?;
+    n.try_into().ok()
+}
+
+fn is_newer(v: &str, than: &str) -> bool {
+    parse(v).zip(parse(than)).is_some_and(|(a, b)| a > b)
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    let mut out = [0u8; 32];
+    let done = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, std::ptr::null_mut(), 0, bytes.as_ptr().cast_mut(), bytes.len() as u32, out.as_mut_ptr(), 32) };
+    if done.0 == 0 { out.iter().map(|b| format!("{b:02x}")).collect() } else { String::new() }
+}
+
+/// Closes what WinHTTP opens.
+struct Http(HINTERNET);
+
+impl Http {
+    fn new(h: HINTERNET) -> Result<Self, String> {
+        if h.is_null() { Err(offline()) } else { Ok(Self(h)) }
+    }
+}
+
+impl Drop for Http {
+    fn drop(&mut self) {
+        unsafe { _ = WinHttpCloseHandle(self.0) };
+    }
+}
+
+fn offline() -> String {
+    "Non riesco a collegarmi a GitHub: controlla la connessione".into()
+}
+
+/// A file from the web, over a connection that Windows checks. Redirects stay on HTTPS.
+fn get(host: &str, path: &str, most: usize) -> Result<Vec<u8>, String> {
+    let (host, path) = (HSTRING::from(host), HSTRING::from(path));
+    let none = std::ptr::null_mut::<c_void>();
+    let ok = |b: windows_core::BOOL| if b.as_bool() { Ok(()) } else { Err(offline()) };
+    unsafe {
+        let session = Http::new(WinHttpOpen(w!("Chisel"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY as u32, PCWSTR::null(), PCWSTR::null(), 0))?;
+        ok(WinHttpSetTimeouts(session.0, 10_000, 10_000, 20_000, 20_000))?;
+        let connection = Http::new(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), 443, 0))?;
+        let request = Http::new(WinHttpOpenRequest(
+            connection.0,
+            w!("GET"),
+            PCWSTR(path.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            std::ptr::null_mut(),
+            WINHTTP_FLAG_SECURE as u32,
+        ))?;
+        ok(WinHttpSendRequest(request.0, PCWSTR::null(), 0, none, 0, 0, 0))?;
+        ok(WinHttpReceiveResponse(request.0, none))?;
+        let (mut status, mut size) = (0u32, 4u32);
+        let what = (WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER) as u32;
+        ok(WinHttpQueryHeaders(request.0, what, PCWSTR::null(), (&raw mut status).cast(), &mut size, std::ptr::null_mut()))?;
+        if status != 200 {
+            return Err(format!("GitHub ha risposto con l'errore {status}: riprova più tardi"));
+        }
+        let mut out = vec![];
+        let mut part = vec![0u8; 64 << 10];
+        loop {
+            let mut read = 0;
+            ok(WinHttpReadData(request.0, part.as_mut_ptr().cast(), part.len() as u32, &mut read))?;
+            if read == 0 {
+                return Ok(out);
+            }
+            out.extend(&part[..read as usize]);
+            if out.len() > most {
+                return Err("Il file da scaricare è più grande del previsto".into());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        assert!(is_newer("0.10.0", "0.9.9") && is_newer("1.0.0", "0.9.9"));
+        for v in ["0.1.0", "0.0.9", "0.2", "0.2.0-beta", ""] {
+            assert!(!is_newer(v, "0.1.0"), "{v}");
+        }
+    }
+
+    #[test]
+    fn hashes() {
+        assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    /// Needs a connection: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn the_published_installer_can_be_verified() {
+        let answer = get("api.github.com", "/repos/rkarmaaa/chisel/releases/latest", 4 << 20).unwrap();
+        let r = read(&serde_json::from_slice(&answer).unwrap()).unwrap();
+        assert_eq!(sha256(&get("github.com", &r.path, MAX_SIZE).unwrap()), r.sha256);
+    }
+
+    #[test]
+    fn only_verifiable_installers_from_the_project_count() {
+        let release = |url: &str, digest: &str| {
+            let asset = json!({ "name": "Chisel-0.2.0-setup.exe", "browser_download_url": url, "digest": digest });
+            read(&json!({ "tag_name": "v0.2.0", "assets": [{ "name": "notes.txt" }, asset] }))
+        };
+        let good = format!("sha256:{}", "a".repeat(64));
+        let r = release(&format!("{DOWNLOADS}v0.2.0/x-setup.exe"), &good).unwrap();
+        assert_eq!((&*r.version, &*r.path), ("0.2.0", "/rkarmaaa/chisel/releases/download/v0.2.0/x-setup.exe"));
+        assert!(release("https://example.com/x-setup.exe", &good).is_err());
+        assert!(release(&format!("{DOWNLOADS}x-setup.exe"), "").is_err());
+        assert!(read(&json!({ "tag_name": "v0.2.0", "assets": [] })).is_err());
+    }
+}

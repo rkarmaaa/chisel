@@ -27,8 +27,16 @@ fn split(token: &str) -> Option<(f32, &str)> {
     Some((token[..at].parse().ok()?, &token[at..]))
 }
 
+/// Whether a value is relative to the element itself, not to the one around it.
+pub fn of_itself(name: &str) -> bool {
+    matches!(name, "translate" | "border-radius" | "transform-origin")
+}
+
 /// Whether a value needs `Sizes` to be known.
 pub fn needs_sizes(name: &str, value: &str) -> bool {
+    if name == "transform-origin" {
+        return value.split_whitespace().filter_map(split).any(|(_, unit)| unit == "px");
+    }
     takes_lengths(name)
         && value.split_whitespace().filter_map(split).any(|(_, unit)| unit.ends_with(['w', 'h']) || unit == "%" && name != "font-size")
 }
@@ -39,6 +47,9 @@ pub fn sheet_needs_sizes(sheet: &Sheet) -> bool {
 
 /// Rewrites a value in pixels. What it doesn't know stays, for the parser to complain about.
 pub fn to_pixels(name: &str, value: &str, sizes: &Sizes) -> String {
+    if name == "transform-origin" {
+        return origin(value, sizes.own);
+    }
     if !takes_lengths(name) {
         return value.into();
     }
@@ -64,6 +75,20 @@ pub fn to_pixels(name: &str, value: &str, sizes: &Sizes) -> String {
     value.split_whitespace().enumerate().map(one).collect::<Vec<_>>().join(" ")
 }
 
+/// XAML wants this one as a part of the element, so here pixels become percentages.
+fn origin(value: &str, own: (f32, f32)) -> String {
+    let words: Vec<_> = value.split_whitespace().collect();
+    let turned = matches!(words.first(), Some(&("top" | "bottom")));
+    let one = |(i, token): (usize, &&str)| match split(token) {
+        Some((n, "px")) => {
+            let side = if (i == 1) != turned { own.1 } else { own.0 };
+            if side > 0.0 { format!("{}%", n / side * 100.0) } else { "50%".into() }
+        }
+        _ => token.to_string(),
+    };
+    words.iter().enumerate().map(one).collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +104,9 @@ mod tests {
         assert_eq!(px("margin", "4px 1em auto"), "4px 14px auto");
         assert_eq!(px("border-radius", "50%"), "10px");
         assert_eq!(px("opacity", "50%"), "50%");
+        assert_eq!(px("transform-origin", "10px 5px"), "25% 25%");
+        assert_eq!(px("transform-origin", "top 10px"), "top 25%");
+        assert!(needs_sizes("transform-origin", "0 4px") && !needs_sizes("transform-origin", "left 20%"));
         assert!(needs_sizes("width", "80%") && needs_sizes("margin", "0 2vw"));
         assert!(!needs_sizes("width", "2em") && !needs_sizes("opacity", "50%") && !needs_sizes("font-size", "120%"));
     }

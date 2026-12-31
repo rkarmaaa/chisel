@@ -86,4 +86,10 @@ fn main() {
     let path = Path::new(&std::env::var("OUT_DIR").unwrap()).join("chisel.res");
     std::fs::write(&path, out).unwrap();
     println!("cargo:rustc-link-arg-bins={}", path.display());
+
+    // Only updates and the editor need these: the light mode, which goes on all day, never loads them.
+    for dll in ["winhttp.dll", "bcrypt.dll"] {
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{dll}");
+    }
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
 }

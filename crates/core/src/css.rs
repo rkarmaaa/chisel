@@ -24,11 +24,13 @@ pub struct Rule {
     pub line: usize,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Decl {
     pub name: String,
     pub value: String,
     pub line: usize,
+    /// `!important`: weaker selectors win with it, and stronger ones lose without.
+    pub important: bool,
 }
 
 /// Compounds from the outermost ancestor to the subject. The flag says whether the
@@ -208,11 +210,22 @@ impl Sheet {
         hits.sort_by_key(|(s, _)| *s); // stable: later rules win ties
         let mut out: Vec<&Decl> = vec![];
         for d in hits.iter().flat_map(|(_, r)| &r.decls) {
-            out.retain(|o| o.name != d.name);
-            out.push(d);
+            add(&mut out, d);
         }
+        // Last, so that they also win where one property says a part of another, as `border-color` does of `border`.
+        out.sort_by_key(|d| d.important);
         out
     }
+}
+
+/// Adds a declaration that comes later, and so wins unless the one there is `!important`.
+pub fn add<D: std::borrow::Borrow<Decl>>(out: &mut Vec<D>, d: D) {
+    let new = d.borrow();
+    if out.iter().any(|o| o.borrow().name == new.name && o.borrow().important && !new.important) {
+        return;
+    }
+    out.retain(|o| o.borrow().name != d.borrow().name);
+    out.push(d);
 }
 
 pub fn parse(text: &str) -> Sheet {
@@ -358,7 +371,9 @@ fn declarations(
             let line = line_at(at + raw.len() - raw.trim_start().len());
             match body.split_once(':') {
                 Some((n, v)) if !v.trim().is_empty() && !n.trim().contains(char::is_whitespace) => {
-                    out.push(Decl { name: n.trim().into(), value: v.trim().into(), line })
+                    let v = v.trim();
+                    let forced = v.rsplit_once('!').filter(|(_, w)| w.trim().eq_ignore_ascii_case("important")).map(|(v, _)| v.trim_end());
+                    out.push(Decl { name: n.trim().into(), value: forced.unwrap_or(v).into(), line, important: forced.is_some() })
                 }
                 _ => errors.push(Error { line, message: format!("“{body}” non è una coppia “proprietà: valore”") }),
             }
@@ -563,6 +578,15 @@ mod tests {
         let e = icon();
         let got: Vec<_> = s.cascade(&e).iter().map(|d| (d.name.as_str(), d.value.as_str())).collect();
         assert_eq!(got, [("height", "4"), ("width", "1")]);
+    }
+
+    #[test]
+    fn important_wins_over_stronger_selectors() {
+        let s = parse("Image { width: 1 !important; height: 1 ! IMPORTANT; border: 0 !important } #Icon { width: 2; height: 2 !important; border-color: red }");
+        assert_eq!(s.errors, []);
+        let got: Vec<_> = s.cascade(&icon()).iter().map(|d| (d.name.as_str(), d.value.as_str())).collect();
+        assert_eq!(got, [("border-color", "red"), ("width", "1"), ("border", "0"), ("height", "2")]);
+        assert_eq!(parse("A { content: \"wow!\" }").rules[0].decls[0].value, "\"wow!\"");
     }
 
     #[test]

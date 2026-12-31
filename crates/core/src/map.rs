@@ -2,6 +2,7 @@
 
 use crate::colors::NAMES;
 use crate::css::{self, Decl, short_type};
+use crate::symbols;
 
 pub type Rgba = [u8; 4];
 
@@ -34,6 +35,8 @@ pub enum Value {
     /// Parsed by XAML itself. `ty` names a class when the property's own type is abstract.
     Text { ty: Option<&'static str>, text: String },
     Paint(Paint),
+    /// A drawing: its markup, or the path of its file.
+    Svg(String),
     Transform(Transform),
     /// How later changes of another property happen.
     Fade(Motion),
@@ -44,7 +47,15 @@ pub struct Transform {
     pub scale: (f32, f32),
     pub translate: (f32, f32),
     pub rotate: f32,
+    /// The point that stays where it is, as a part of the element: (0.5, 0.5) is its middle.
+    pub origin: (f32, f32),
     pub motion: Motion,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self { scale: (1.0, 1.0), translate: (0.0, 0.0), rotate: 0.0, origin: (0.5, 0.5), motion: Motion::default() }
+    }
 }
 
 /// How a transform gets to its new value.
@@ -61,6 +72,23 @@ pub enum Ease {
     #[default]
     Out,
     InOut,
+    /// The two points that bend the curve, as in CSS.
+    Bezier([f32; 4]),
+}
+
+impl Ease {
+    /// How far along a movement is after a part of its time, both from 0 to 1. Only for `Bezier`.
+    pub fn at(self, time: f32) -> f32 {
+        let Self::Bezier([x1, y1, x2, y2]) = self else { return time };
+        let along = |a: f32, b: f32, t: f32| 3.0 * (1.0 - t).powi(2) * t * a + 3.0 * (1.0 - t) * t * t * b + t * t * t;
+        // Time only goes forward, so halving finds the point of the curve.
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..20 {
+            let middle = (low + high) / 2.0;
+            *if along(x1, x2, middle) < time { &mut low } else { &mut high } = middle;
+        }
+        along(y1, y2, (low + high) / 2.0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -100,7 +128,7 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
     let mut errors = vec![];
     let mut paint = Paint { fill: Fill::None, blur: 0.0, saturation: 1.0, grain: 0.0 };
     let mut paint_line = None;
-    let mut transform = Transform { scale: (1.0, 1.0), translate: (0.0, 0.0), rotate: 0.0, motion: Motion::default() };
+    let mut transform = Transform::default();
     let mut transform_line = None;
     let mut fades = Transition::default();
     for d in decls {
@@ -194,6 +222,8 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
                     transform.rotate = angle(v)?;
                     transform_line.get_or_insert(d.line);
                 }
+                // Does nothing by itself.
+                "transform-origin" => transform.origin = origin(v)?,
                 "transition" => {
                     fades = transition(v)?;
                     transform.motion = fades.motion;
@@ -207,7 +237,7 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
                         }
                     }
                 }
-                "icon" | "src" => set("Source", Value::Text { ty: Some(BITMAP), text: url(v)? }),
+                "icon" | "src" => set("Source", icon(v)?),
                 "content" => set("Text", text(v.trim_matches(['"', '\'']).into())),
                 n if n.starts_with(|c: char| c.is_ascii_uppercase()) => set(n, text(v.trim_matches(['"', '\'']).into())),
                 n => return Err(format!("Proprietà “{n}” sconosciuta")),
@@ -317,7 +347,11 @@ fn transition(v: &str) -> Result<Transition, String> {
     }
     for part in css::split_top(v, ',') {
         let (mut what, mut time, mut ease) = ("all", None, Ease::default());
-        for word in part.split_whitespace() {
+        for word in css::split_top(part, ' ').into_iter().filter(|w| !w.is_empty()) {
+            if let Some(points) = call(word, "cubic-bezier") {
+                ease = bezier(points)?;
+                continue;
+            }
             let ms = word.strip_suffix("ms").map(|n| (n, 1.0)).or(word.strip_suffix('s').map(|n| (n, 1000.0)));
             let ms = ms.and_then(|(n, by)| Some(n.parse::<f32>().ok()? * by)).filter(|n| (0.0..=10_000.0).contains(n));
             match (word, ms) {
@@ -344,6 +378,40 @@ fn transition(v: &str) -> Result<Transition, String> {
         }
     }
     Ok(out)
+}
+
+/// `left top`, `50% 100%`, `bottom`. Pixels have become percentages by now.
+fn origin(v: &str) -> Result<(f32, f32), String> {
+    let bad = || format!("“{v}” non è un punto, prova per esempio left top oppure 50% 100%");
+    let words: Vec<_> = v.split_whitespace().collect();
+    let (x, y) = match words[..] {
+        [y @ ("top" | "bottom")] => ("center", y),
+        [x] => (x, "center"),
+        [y @ ("top" | "bottom"), x] | [y, x @ ("left" | "right")] => (x, y),
+        [x, y] => (x, y),
+        _ => return Err(bad()),
+    };
+    let part = |word: &str, start: &str, end: &str| match word {
+        "center" => Ok(0.5),
+        w if w == start => Ok(0.0),
+        w if w == end => Ok(1.0),
+        w => w.strip_suffix('%').and_then(|n| number(n).ok()).map(|n| n / 100.0).or((w == "0").then_some(0.0)).ok_or_else(bad),
+    };
+    Ok((part(x, "left", "right")?, part(y, "top", "bottom")?))
+}
+
+/// Whether a background leaves nothing to see.
+pub fn is_clear(background: &str) -> bool {
+    matches!(fill(background), Ok(Fill::None | Fill::Color([_, _, _, 0])))
+}
+
+fn bezier(points: &str) -> Result<Ease, String> {
+    let n = points.split(',').map(number).collect::<Result<Vec<_>, _>>()?;
+    let n: [f32; 4] = n.try_into().map_err(|_| "cubic-bezier vuole quattro numeri, per esempio cubic-bezier(0.3, 1.5, 0.6, 1)")?;
+    if [n[0], n[2]].iter().any(|x| !(0.0..=1.0).contains(x)) || [n[1], n[3]].iter().any(|y| y.abs() > 5.0) {
+        return Err("In cubic-bezier il primo e il terzo numero vanno da 0 a 1".into());
+    }
+    Ok(Ease::Bezier(n))
 }
 
 fn pair(s: &str, f: fn(&str) -> Result<f32, String>) -> Result<(f32, Option<f32>), String> {
@@ -403,6 +471,23 @@ fn url(v: &str) -> Result<String, String> {
     Ok(if raw.contains("://") || raw.starts_with("ms-") { raw } else { format!("file:///{raw}") })
 }
 
+/// `url("C:/icons/app.png")` or `symbol(lens, #ffffff)`.
+fn icon(v: &str) -> Result<Value, String> {
+    if let Some(args) = call(v, "symbol") {
+        let (name, color) = args.split_once(',').ok_or("Scrivi nome e colore, per esempio symbol(lens, #ffffff)")?;
+        let name = name.trim();
+        return symbols::svg(name, parse_color(color)?).map(Value::Svg).ok_or_else(|| format!("Il simbolo “{name}” non esiste"));
+    }
+    match local_file(v).filter(|p| is_svg(p)) {
+        Some(path) => Ok(Value::Svg(path)),
+        None => Ok(Value::Text { ty: Some(BITMAP), text: url(v)? }),
+    }
+}
+
+fn is_svg(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".svg")
+}
+
 /// The file a `url(…)` stands for, if it is on this computer.
 pub fn local_file(v: &str) -> Option<String> {
     url(v).ok()?.strip_prefix("file:///").map(Into::into)
@@ -413,7 +498,8 @@ fn fill(v: &str) -> Result<Fill, String> {
         return Ok(Fill::None);
     }
     if v.starts_with("url(") {
-        return Ok(Fill::Image(url(v)?));
+        let file = url(v)?;
+        return if is_svg(&file) { Err("Un SVG non può fare da sfondo: usa un PNG o un JPG".into()) } else { Ok(Fill::Image(file)) };
     }
     let Some(args) = call(v, "linear-gradient") else { return Ok(Fill::Color(parse_color(v)?)) };
     let mut parts = css::split_top(args, ',');
@@ -573,7 +659,7 @@ mod tests {
     fn transforms_are_one_value() {
         let (p, _) = one("scale: 1.2; rotate: 5deg; translate: 0px -2px", "Grid");
         assert_eq!(p.len(), 1);
-        assert_eq!(p[0].value, Value::Transform(Transform { scale: (1.2, 1.2), translate: (0.0, -2.0), rotate: 5.0, motion: Motion::default() }));
+        assert_eq!(p[0].value, Value::Transform(Transform { scale: (1.2, 1.2), translate: (0.0, -2.0), rotate: 5.0, ..Transform::default() }));
     }
 
     #[test]
@@ -586,7 +672,23 @@ mod tests {
         let Value::Transform(t) = &p[0].value else { panic!() };
         assert!(e.is_empty() && p.len() == 1 && t.motion == Motion { ms: 100.0, ease: Ease::Linear } && t.scale.0 == 1.1);
         assert!(names("transition: none", "Border").is_empty());
-        for bad in ["fast", "scale", "width 1s", "1s 1s", "-1s"] {
+        let (p, e) = one("scale: 1; transition: scale 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), opacity 1s", "Border");
+        let Some(Value::Transform(t)) = p.iter().find(|p| p.name == TRANSFORM).map(|p| &p.value) else { panic!() };
+        assert!(e.is_empty() && t.motion == Motion { ms: 200.0, ease: Ease::Bezier([0.34, 1.56, 0.64, 1.0]) });
+        assert!(t.motion.ease.at(0.0).abs() < 0.01 && (t.motion.ease.at(1.0) - 1.0).abs() < 0.01 && t.motion.ease.at(0.6) > 1.02);
+        assert!((Ease::Bezier([0.3, 0.3, 0.7, 0.7]).at(0.4) - 0.4).abs() < 0.01);
+        let at = |v: &str| {
+            let (p, e) = one(&format!("scale: 2; transform-origin: {v}"), "Border");
+            let Some(Value::Transform(t)) = p.iter().find(|p| p.name == TRANSFORM).map(|p| &p.value) else { panic!() };
+            (t.origin, e.len())
+        };
+        assert_eq!(at("left"), ((0.0, 0.5), 0));
+        assert_eq!(at("bottom right"), ((1.0, 1.0), 0));
+        assert_eq!(at("top 25%"), ((0.25, 0.0), 0));
+        assert_eq!(at("0 100%"), ((0.0, 1.0), 0));
+        assert_eq!(at("left left").1 + at("1 2 3").1 + at("no").1, 3);
+        assert!(is_clear("none") && is_clear("transparent") && is_clear("#ffffff00") && !is_clear("#ffffff01") && !is_clear("x"));
+        for bad in ["fast", "scale", "width 1s", "1s 1s", "-1s", "1s cubic-bezier(1, 2)", "1s cubic-bezier(2, 0, 0, 1)"] {
             assert_eq!(one(&format!("transition: {bad}"), "Border").1.len(), 1, "{bad}");
         }
     }
@@ -617,6 +719,16 @@ mod tests {
     fn urls_and_raw_xaml() {
         assert_eq!(texts(r#"icon: url("C:\a b.png")"#, "Image"), [t("Source", "file:///C:/a b.png")]);
         assert_eq!(texts("HorizontalAlignment: Center", "Grid"), [t("HorizontalAlignment", "Center")]);
+    }
+
+    #[test]
+    fn icons_can_be_drawings() {
+        let value = |css| one(css, "Image").0.remove(0).value;
+        assert_eq!(value(r#"icon: url("C:\a.SVG")"#), Value::Svg("C:/a.SVG".into()));
+        assert!(matches!(value("icon: symbol(lens, rgb(1, 2, 3))"), Value::Svg(s) if s.starts_with("<svg") && s.contains("#010203")));
+        for bad in ["icon: symbol(lens)", "icon: symbol(nope, #fff)", "icon: symbol(lens, nope)", "background: url(a.svg)"] {
+            assert_eq!(one(bad, "Image").1.len(), 1, "{bad}");
+        }
     }
 
     #[test]

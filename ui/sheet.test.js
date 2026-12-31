@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { accents, indentOf, lineOf, locate, reindent, resolve, set, setIndent, timing, useTiming, values, withBorder } from './sheet.js';
+import { accents, bezier, filterPart, force, forced, indentOf, lineOf, locate, pieces, reindent, resolve, set, setIndent, timing, useTiming, values, withBorder, withFilter, words } from './sheet.js';
 
 test('adds a rule, then a second declaration, then removes both', () => {
   let t = set('', '#A>B', 'width', '3px');
@@ -99,4 +99,38 @@ test('the fields read the width and color out of `border`', () => {
   assert.deepEqual(withBorder({ border: '1px solid rgb(1, 2, 3)' }), { border: '1px solid rgb(1, 2, 3)', 'border-width': '1px', 'border-color': 'rgb(1, 2, 3)' });
   assert.equal(withBorder({ border: '1px solid var(--a)', 'border-color': 'red' })['border-color'], 'red');
   assert.deepEqual(withBorder({ width: '1px' }), { width: '1px' });
+});
+
+test('parts of a value can be variables', () => {
+  assert.deepEqual(words('blur(var(--a, 2px)) 1px  var(--b)'), ['blur(var(--a, 2px))', '1px', 'var(--b)']);
+  assert.deepEqual(pieces('90deg, rgb(1, 2, 3) 20%, var(--b)'), ['90deg', 'rgb(1, 2, 3) 20%', 'var(--b)']);
+  const list = 'blur(var(--sfocatura)) saturate(130%)';
+  assert.equal(filterPart(list, 'blur'), 'var(--sfocatura)');
+  assert.equal(filterPart(undefined, 'blur'), undefined);
+  assert.equal(withFilter(list, 'blur', '4px'), 'saturate(130%) blur(4px)');
+  assert.equal(withFilter(list, 'saturate', 'var(--s)'), 'blur(var(--sfocatura)) saturate(var(--s))');
+  assert.equal(withFilter('blur(var(--a))', 'blur', null), null);
+  assert.equal(withFilter('none', 'blur', '1px'), 'blur(1px)');
+});
+
+test('important values', () => {
+  const t = 'A {\n  color: red !important;\n  width: 1px\n}\n';
+  assert.deepEqual(values(t, 'A'), { color: 'red', width: '1px' });
+  assert.deepEqual(forced(t, 'A'), ['color']);
+  assert.equal(set(t, 'A', 'color', 'blue'), t.replace('red', 'blue'));
+  assert.equal(force(t, 'A', 'color', false), t.replace(' !important', ''));
+  assert.equal(force(t, 'A', 'width', true), t.replace('1px', '1px !important;'));
+  assert.equal(force(t, 'A', 'gap', true), t);
+  const [from, to] = locate(t, 'A', 'color');
+  assert.equal(t.slice(from, to), 'red');
+});
+
+test('curves of one\'s own', () => {
+  const own = 'cubic-bezier(0.3, 1.5, 0.6, 1)';
+  assert.deepEqual(bezier(own), [0.3, 1.5, 0.6, 1]);
+  for (const bad of ['cubic-bezier(1, 2)', 'cubic-bezier(2, 0, 0, 1)', 'cubic-bezier(0, , 0, 1)', 'ease', undefined]) assert.equal(bezier(bad), null);
+  assert.equal(timing(own), 'curve');
+  assert.equal(timing(`scale 200ms ${own}, opacity 1s`), 'transition');
+  assert.equal(useTiming(`scale 200ms ${own}`, '--t', { '--t': '1s' }), `scale var(--t) ${own}`);
+  assert.equal(useTiming(`scale 200ms ${own}`, '--c', { '--c': 'linear' }), 'scale 200ms var(--c)');
 });

@@ -33,6 +33,16 @@ StartMenu #AcrylicBorder { background: #111111dd; border-radius: 24px; }
 StartMenu #PinnedList GridViewItem:hover #ContentBorder { background: #ffffff22; }
 ```
 
+`#SearchArea` is the strip behind the search box, and `#AcrylicOverlay` everything below it:
+
+```css
+StartMenu #SearchArea { background: #0a0a0a; }
+StartMenu #SearchIconOn, StartMenu #SearchIconOff { icon: symbol(spark, AccentColor); }
+```
+
+With no background at all (`background: none`) the strip goes away: `#AcrylicOverlay` then stops lightening what is below it,
+unless it has a background of its own.
+
 Chisel connects to the Start menu only if the style mentions it.
 
 ## Values
@@ -47,19 +57,30 @@ element itself. `vw` and `vh` are the taskbar's window: 100vh is the height of t
 
 **Variables** are declared in `:root { --name: value }` and used with `var(--name)`.
 
+`!important` after a value makes it win over more precise selectors, as in CSS: `background: red !important`. It also wins over
+the states of the same element, unless those are `!important` too.
+
 ## Properties
 
 - **Background:** `background` (color, `linear-gradient()`, `url()`), `backdrop-filter` (`blur()`, `saturate()`), `grain` from 0 to 1
 - **Border:** `border`, `border-color`, `border-width`, `border-radius`
 - **Text:** `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `letter-spacing`, `text-align`
 - **Size and space:** `width`, `height`, `min-*`, `max-*`, `margin`, `padding`, `gap`
-- **Look:** `opacity`, `display`, `visibility`, `scale`, `translate`, `rotate`
+- **Look:** `opacity`, `display`, `visibility`, `scale`, `translate`, `rotate`, `transform-origin`
 - **Transition:** `transition`, see below
-- **Pictures and content:** `icon: url("C:/icons/app.png")`, `content: "text"`
+- **Pictures and content:** `icon: url("C:/icons/app.png")` (SVG too), `icon: symbol(lens, #ffffff)`, `content: "text"`
 - **XAML:** any property written with a capital, for example `HorizontalAlignment: Center`
 
 Background, border and corners given to a button also hold while it is active or under the pointer.
 Text properties are inherited: `SystemTrayFrame { color: white; }` colors the whole notification area.
+
+`transform-origin` is the point that stays still while the element grows or turns: `left top`, `50% 100%`, `4px 4px`.
+
+The `width` and `height` an icon has only in some state, such as `:hover`, make it larger around that point without moving
+what is beside it, and follow its `transition`.
+
+`symbol()` takes a color and one of these names: `lens`, `lens-left`, `lens-bold`, `lens-plus`, `lens-list`, `spark`, `star`,
+`bolt`, `compass`, `target`, `prompt`, `command`, `slash`, `grid`, `chevron`, `dot`. It needs no file, so themes carry it along.
 
 ### Transitions
 
@@ -73,5 +94,5 @@ TaskListButton:hover { background: #ffffff14; scale: 1.05; }
 - **What:** `background`, `opacity`, `scale`, `translate`, `rotate`, or all of them if you name none. The last three move
   together, with one duration.
 - **How long:** in `ms` or `s`. There are no delays.
-- **Curve:** `ease-out` (the usual one), `ease-in`, `ease-in-out` or `linear`. Backgrounds always change at an even pace,
+- **Curve:** `ease-out` (the usual one), `ease-in`, `ease-in-out`, `linear` or your own `cubic-bezier(0.34, 1.56, 0.64, 1)`. Backgrounds always change at an even pace,
   and only from one plain color to another.

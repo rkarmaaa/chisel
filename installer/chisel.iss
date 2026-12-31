@@ -111,6 +111,19 @@ begin
   end;
 end;
 
+{ An update that Chisel started by itself opens it again the way it was, also if something went wrong. }
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+  How: String;
+begin
+  How := ExpandConstant('{param:reopen|}');
+  if How = 'run' then
+    Exec(ExpandConstant('{localappdata}\Programs\Chisel\chisel.exe'), 'run', '', SW_HIDE, ewNoWait, Code)
+  else if How = 'editor' then
+    Exec(ExpandConstant('{localappdata}\Programs\Chisel\chisel.exe'), 'dev --no-open', '', SW_HIDE, ewNoWait, Code);
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   Code: Integer;

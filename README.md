@@ -35,6 +35,12 @@ The Start menu closes when you click elsewhere, so the editor draws a live previ
 Chisel's icon beside the clock reopens the editor or pauses your style. To have the style at every start of the PC, turn
 on *Avvia con Windows* in the settings.
 
+### Updates
+
+Once a day, when it starts, Chisel asks GitHub whether there is a new version, checks that the installer is the published
+one and installs it while the editor is closed. In the editor you choose when. It sends nothing about you or your PC, and
+you can turn it off in the settings.
+
 ## Themes
 
 ![The five included themes: Vetro, Isole, Aurora, Carta and Essenziale](docs/themes.png)
@@ -67,7 +73,7 @@ Chisel works inside Explorer. A Windows update can change the taskbar's elements
 - The overall height of the taskbar stays the one Windows gives it.
 - Network and volume symbols are characters of a special font, so `font-family` doesn't change them.
 - Blur acts on what is behind the taskbar, so over a plain background you won't notice it.
-- The preview of the Start menu shows icons as plain tiles, and no blur.
+- The preview of the Start menu shows a plain figure in place of your account's picture.
 
 ## Commands
 
