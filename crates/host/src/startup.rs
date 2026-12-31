@@ -37,10 +37,14 @@ pub fn set(on: bool) -> Result<(), String> {
     if status == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(status).to_string()) }
 }
 
-/// Copies the program to its folder, unless it already runs from there.
+/// Copies the program to its folder, unless it already runs from there or was installed: then it
+/// stays where it is, and updates replace it there.
 pub fn install() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let from = exe.parent().ok_or("Chisel non trova la sua cartella")?;
+    if from.join("unins000.exe").exists() {
+        return Ok(exe);
+    }
     let to = home()?.join("bin");
     if from != to {
         std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;

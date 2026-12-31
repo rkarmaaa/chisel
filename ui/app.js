@@ -486,13 +486,15 @@ function drawStyled() {
 
 function picking(on) {
   $('pick').ariaPressed = String(on);
-  $('pick').lastChild.textContent = on ? 'Clicca sulla barra' : 'Seleziona sulla barra';
+  $('pick').lastChild.textContent = on ? 'Clicca un elemento' : 'Seleziona sulla barra';
+  $('pick-help').hidden = !on;
   if (!on) markKind(null);
+  // The Start menu is another program, and both must know.
+  send({ t: 'pick', on });
+  send({ t: 'pick', on, start: true });
 }
 $('pick').onclick = () => {
-  const on = $('pick').ariaPressed !== 'true';
-  picking(on);
-  send({ t: 'pick', on });
+  picking($('pick').ariaPressed !== 'true');
 };
 
 // ---- What is being styled ------------------------------------------------------------------

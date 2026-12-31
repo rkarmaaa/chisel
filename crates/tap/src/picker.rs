@@ -1,21 +1,44 @@
 //! Picking an element with the mouse, and the outline that shows which one is meant.
 //!
 //! While picking, a nearly invisible window covers each taskbar, so that clicks reach
-//! Chisel instead of opening things.
+//! Chisel instead of opening things. Holding Ctrl or Shift lets them through, to open the menu
+//! that has the element in it. No window of ours can lie over the Start menu, so there the cover
+//! is an element of its own.
 
 use crate::bindings::*;
 use crate::engine::{self, State};
 use crate::{guard, server, ui};
 use serde_json::json;
 use std::sync::Once;
-use windows_core::{HRESULT, IUnknown, PCWSTR, interface, w};
+use windows_core::{EventRevoker, HRESULT, IUnknown, Interface, PCWSTR, interface, w};
 
 #[derive(Default)]
 pub struct Picker {
-    covers: Vec<isize>,
+    covers: Vec<Cover>,
     /// Reused; only as many as needed are visible.
     outlines: Vec<isize>,
     hover: Option<u64>,
+    /// Ctrl or Shift is down: the mouse belongs to Windows.
+    open: bool,
+    veil: Option<Veil>,
+}
+
+/// The cover of the Start menu, with an outline in it.
+struct Veil {
+    panel: Panel,
+    cover: UIElement,
+    outline: FrameworkElement,
+    _events: [EventRevoker; 2],
+}
+
+/// The name of that cover among the elements.
+pub const COVER: &str = "ChiselCover";
+
+/// A window of ours, the one it lies over, and where.
+struct Cover {
+    hwnd: isize,
+    over: isize,
+    at: [i32; 4],
 }
 
 #[interface("3cbcf1bf-2f76-4e9c-96ab-e84b37972554")]
@@ -34,6 +57,8 @@ const LWA_ALPHA: u32 = 2;
 const HWND_TOPMOST: isize = -1;
 const SWP_NOACTIVATE_SHOW: u32 = 0x10 | 0x40;
 const SW_HIDE: i32 = 0;
+const VK_SHIFT: i32 = 0x10;
+const VK_CONTROL: i32 = 0x11;
 const IDC_CROSS: usize = 32515;
 
 fn window(ex: u32, alpha: u8, class: PCWSTR) -> isize {
@@ -86,29 +111,158 @@ impl State {
         if !on {
             return;
         }
-        register();
+        if !self.roots().iter().any(|r| self.element::<IDesktopWindowXamlSourceNative>(*r).is_some()) {
+            _ = self.add_veil();
+        } else {
+            register();
+            self.cover_windows();
+            if self.picker.covers.is_empty() {
+                return server::emit(json!({ "t": "pickend" }));
+            }
+        }
+        ui::watch_picking(true);
+    }
+
+    /// Covers the windows that are visible now and have no cover yet, such as a menu that just opened.
+    fn cover_windows(&mut self) {
+        let mut seen = vec![];
         for root in self.roots() {
             let Some((hwnd, ..)) = self.place(root) else { continue };
             let mut r = RECT::default();
-            unsafe {
-                _ = GetWindowRect(hwnd, &mut r);
-                if r.right - r.left < 2 || r.bottom - r.top < 2 {
-                    continue;
-                }
-                let cover = window(0, 1, w!("ChiselCover"));
-                _ = SetWindowPos(cover as HWND, HWND_TOPMOST as HWND, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE_SHOW);
-                self.picker.covers.push(cover);
+            unsafe { _ = GetWindowRect(hwnd, &mut r) };
+            if r.right - r.left < 2 || r.bottom - r.top < 2 {
+                continue;
+            }
+            let at = (hwnd as isize, [r.left, r.top, r.right - r.left, r.bottom - r.top]);
+            seen.push(at.0);
+            let old = self.picker.covers.iter().position(|c| c.over == at.0);
+            if old.is_some_and(|i| self.picker.covers[i].at == at.1) {
+                continue;
+            }
+            let i = old.unwrap_or_else(|| {
+                self.picker.covers.push(Cover { hwnd: window(self.passing(), 1, w!("ChiselCover")), over: at.0, at: at.1 });
+                self.picker.covers.len() - 1
+            });
+            let c = &mut self.picker.covers[i];
+            c.at = at.1;
+            let [x, y, w, h] = at.1;
+            unsafe { _ = SetWindowPos(c.hwnd as HWND, HWND_TOPMOST as HWND, x, y, w, h, SWP_NOACTIVATE_SHOW) };
+        }
+        self.picker.covers.retain(|c| {
+            let keep = seen.contains(&c.over);
+            if !keep {
+                unsafe { _ = DestroyWindow(c.hwnd as HWND) };
+            }
+            keep
+        });
+    }
+
+    /// The window style that lets the mouse through, while a key asks for it.
+    fn passing(&self) -> u32 {
+        if self.picker.open { WS_EX_TRANSPARENT } else { 0 }
+    }
+
+    pub fn keep_picking(&mut self) {
+        let down = |key| unsafe { GetAsyncKeyState(key) } < 0;
+        let open = down(VK_CONTROL) || down(VK_SHIFT);
+        if open != self.picker.open {
+            self.picker.open = open;
+            let style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE | self.passing();
+            for c in &self.picker.covers {
+                unsafe { _ = SetWindowLongPtrW(c.hwnd as HWND, GWL_EXSTYLE, style as isize) };
+            }
+            if let Some(v) = &self.picker.veil {
+                _ = v.cover.SetIsHitTestVisible(!open);
+            }
+            if open {
+                self.point_at(None);
             }
         }
-        if self.picker.covers.is_empty() {
-            server::emit(json!({ "t": "pickend" }));
+        if self.picker.veil.is_none() {
+            self.cover_windows();
         }
     }
 
+    /// Covers the Start menu from within.
+    fn add_veil(&mut self) -> windows_core::Result<()> {
+        let mut level = self.roots();
+        let host = loop {
+            if level.is_empty() {
+                return Ok(());
+            }
+            if let Some(h) = level.iter().find(|h| self.type_of(**h) == "Grid") {
+                break *h;
+            }
+            level = level.iter().flat_map(|h| self.children(*h).to_vec()).collect();
+        };
+        let Some(panel) = self.element::<Panel>(host) else { return Ok(()) };
+        let grid: Panel = Grid::new()?.cast()?;
+        grid.SetBackground(&SolidColorBrush::CreateInstanceWithColor(Color::default())?)?;
+        // Over every row and column, whatever their number.
+        let element: FrameworkElement = grid.cast()?;
+        element.SetName(COVER)?;
+        Grid::SetRowSpan(&element, 99)?;
+        Grid::SetColumnSpan(&element, 99)?;
+        let border = Border::new()?;
+        border.SetBackground(&SolidColorBrush::CreateInstanceWithColor(Color { a: 120, r: 0x2e, g: 0x8a, b: 0xff })?)?;
+        let (cover, outline): (UIElement, FrameworkElement) = (grid.cast()?, border.cast()?);
+        outline.SetHorizontalAlignment(HorizontalAlignment::Left)?;
+        outline.SetVerticalAlignment(VerticalAlignment::Top)?;
+        let shape: UIElement = outline.cast()?;
+        shape.SetIsHitTestVisible(false)?;
+        shape.SetVisibility(Visibility::Collapsed)?;
+        grid.Children()?.Append(&shape)?;
+        let on = |clicked: bool| {
+            move |_: windows_core::Ref<windows_core::IInspectable>, e: windows_core::Ref<PointerRoutedEventArgs>| {
+                guard((), || {
+                    let Some(e) = e.as_ref() else { return };
+                    _ = e.SetHandled(true);
+                    let Ok(p) = e.GetCurrentPoint(None).and_then(|p| p.Position()) else { return };
+                    // The elements can't be changed from within their own event.
+                    ui::post(move |s| {
+                        let at = s.roots().into_iter().find_map(|r| s.hit(r, p.x, p.y));
+                        s.point_at(at);
+                        if clicked {
+                            s.choose();
+                        }
+                    });
+                })
+            }
+        };
+        let events = [cover.PointerMoved(on(false))?, cover.PointerReleased(on(true))?];
+        panel.Children()?.Append(&cover)?;
+        self.picker.veil = Some(Veil { panel, cover, outline, _events: events });
+        Ok(())
+    }
+
+    /// Shows the outline in the Start menu around an element.
+    fn outline_within(&self, target: Option<u64>) -> Option<()> {
+        let v = self.picker.veil.as_ref()?;
+        let shape: UIElement = v.outline.cast().ok()?;
+        let Some(r) = target.and_then(|h| self.bounds(h)) else {
+            return shape.SetVisibility(Visibility::Collapsed).ok();
+        };
+        let from = v.cover.TransformToVisual(None).ok()?.TransformBounds(Rect::default()).ok()?;
+        v.outline.SetMargin(Thickness { left: (r.x - from.x) as f64, top: (r.y - from.y) as f64, right: 0.0, bottom: 0.0 }).ok()?;
+        v.outline.SetWidth(r.width as f64).ok()?;
+        v.outline.SetHeight(r.height as f64).ok()?;
+        shape.SetVisibility(Visibility::Visible).ok()
+    }
+
     pub fn stop_picking(&mut self) {
+        ui::watch_picking(false);
         for c in std::mem::take(&mut self.picker.covers) {
-            unsafe { _ = DestroyWindow(c as HWND) };
+            unsafe { _ = DestroyWindow(c.hwnd as HWND) };
         }
+        if let Some(v) = self.picker.veil.take() {
+            let mut at = 0;
+            if let Ok(children) = v.panel.Children()
+                && children.IndexOf(&v.cover, &mut at).unwrap_or(false)
+            {
+                _ = children.RemoveAt(at);
+            }
+        }
+        self.picker.open = false;
         self.picker.hover = None;
         self.highlight(&[]);
     }
@@ -157,15 +311,27 @@ impl State {
 
     fn moved(&mut self, p: POINT) {
         let at = self.element_at(p);
+        self.point_at(at);
+    }
+
+    fn point_at(&mut self, at: Option<u64>) {
         if at != self.picker.hover {
             self.picker.hover = at;
-            self.highlight(&at.into_iter().collect::<Vec<_>>());
+            if self.picker.veil.is_some() {
+                _ = self.outline_within(at);
+            } else {
+                self.highlight(&at.into_iter().collect::<Vec<_>>());
+            }
             server::emit(json!({ "t": "hover", "h": at.map(|h| h.to_string()) }));
         }
     }
 
     fn clicked(&mut self, p: POINT) {
         self.moved(p);
+        self.choose();
+    }
+
+    fn choose(&mut self) {
         let picked = self.picker.hover;
         self.stop_picking();
         match picked {

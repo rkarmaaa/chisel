@@ -2,7 +2,7 @@
 
 use crate::bindings::*;
 use crate::{E_FAIL, S_OK, Shared, guard, paint, scene, server, ui};
-use crate::picker::Picker;
+use crate::picker::{self, Picker};
 use chisel_core::css::{self, Decl, Sheet, short_type};
 use chisel_core::map::{self, Prop, Value};
 use chisel_core::units::{self, Sizes};
@@ -390,6 +390,10 @@ impl State {
         self.nodes.get(&h).map_or("", |n| short_type(&n.ty))
     }
 
+    pub fn name_of(&self, h: Handle) -> &str {
+        self.nodes.get(&h).map_or("", |n| &n.name)
+    }
+
     /// The value Chisel gave to a property.
     pub fn applied(&self, h: Handle, name: &str) -> Option<&Value> {
         Some(&self.nodes.get(&h)?.applied.get(name)?.value)
@@ -414,16 +418,46 @@ impl State {
 
     /// The topmost visible element at a point, searching from the last child drawn.
     pub fn hit(&self, h: Handle, x: f32, y: f32) -> Option<Handle> {
+        // Some containers are larger than what they hold and lie over other things, so what
+        // draws nothing counts only where there is nothing else.
+        self.hit_if(h, x, y, true).or_else(|| self.hit_if(h, x, y, false))
+    }
+
+    /// Whether an element has something to see or, like XAML itself has it, at least a transparent background.
+    fn draws(&self, h: Handle) -> bool {
+        match self.type_of(h) {
+            "TextBlock" | "Image" | "FontIcon" => return true,
+            _ if self.element::<IShape>(h).is_some() => return true,
+            _ => {}
+        }
+        if let Some(b) = self.element::<IBorder>(h) {
+            return b.Background().is_ok();
+        }
+        if let Some(p) = self.element::<IPanel>(h) {
+            return p.Background().is_ok();
+        }
+        self.element::<IContentPresenter4>(h).is_some_and(|c| c.Background().is_ok())
+    }
+
+    fn hit_if(&self, h: Handle, x: f32, y: f32, drawn: bool) -> Option<Handle> {
         let shown = self.element::<UIElement>(h).is_none_or(|e| e.Visibility().is_ok_and(|v| v == Visibility::Visible));
         if !shown {
             return None;
         }
         let node = self.nodes.get(&h)?;
-        if let Some(found) = node.children.iter().rev().find_map(|c| self.hit(*c, x, y)) {
+        // These lie over the Start menu and draw nothing.
+        if matches!(&*node.name, picker::COVER | "MainMenuHighContrastBorder" | "DropShadowDismissTarget") {
+            return None;
+        }
+        let holds = |r: Rect| x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
+        // What has been scrolled out of sight can't be pointed at.
+        if short_type(&node.ty) == "ScrollContentPresenter" && !self.bounds(h).is_some_and(holds) {
+            return None;
+        }
+        if let Some(found) = node.children.iter().rev().find_map(|c| self.hit_if(*c, x, y, drawn)) {
             return Some(found);
         }
-        let r = self.bounds(h)?;
-        (x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height).then_some(h)
+        (self.bounds(h).is_some_and(holds) && (!drawn || self.draws(h))).then_some(h)
     }
 
     fn describe(&self, h: Handle, visible: bool) -> Json {

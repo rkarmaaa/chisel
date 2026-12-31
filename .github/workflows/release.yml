@@ -1,0 +1,40 @@
+# Builds the installer. A tag such as v0.1.0 also prepares a release as a draft, to be tried and
+# then published by hand.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: |
+          cargo test --quiet
+          if ($LASTEXITCODE) { exit 1 }
+          cd ui
+          node --test
+      - name: Build
+        run: cargo build --release
+      - name: Make the installer
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ("${{ github.ref_type }}" -eq "tag" -and "v$version" -ne "${{ github.ref_name }}") { throw "The tag is not v$version" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$version" installer\chisel.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Get-FileHash target\installer\*.exe | Format-List
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: target/installer/*.exe
+      - name: Draft the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create ${{ github.ref_name }} --draft --verify-tag --title "Chisel ${{ github.ref_name }}" --notes-file installer/notes.md (Get-Item target\installer\*.exe)

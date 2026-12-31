@@ -47,7 +47,7 @@ pub fn describe(s: &State, h: Handle, out: &mut Vec<Json>) {
         return s.children(h).iter().for_each(|c| describe(s, *c, out));
     };
     let opacity = e.Opacity().unwrap_or(1.0);
-    if e.Visibility() != Ok(Visibility::Visible) || opacity == 0.0 {
+    if s.name_of(h) == crate::picker::COVER || e.Visibility() != Ok(Visibility::Visible) || opacity == 0.0 {
         return;
     }
     let Some(r) = s.bounds(h) else { return };

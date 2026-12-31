@@ -10,6 +10,7 @@ const WM_TASK: u32 = 0x8000 + 1; // WM_APP + 1
 const WM_SETTLE: u32 = 0x8000 + 2;
 const WM_TIMER: u32 = 0x113;
 const WAKE_TIMER: usize = 1;
+const PICK_TIMER: usize = 2;
 const HWND_MESSAGE: isize = -3;
 
 type Task = Box<dyn FnOnce(&mut State) + Send>;
@@ -108,6 +109,18 @@ pub fn wake_later() {
     unsafe { _ = SetTimer(hwnd, WAKE_TIMER, 500, None) };
 }
 
+/// While an element is being picked, looks many times a second at the keys and for new menus.
+pub fn watch_picking(on: bool) {
+    let hwnd = WINDOW.load(Ordering::Acquire) as HWND;
+    unsafe {
+        if on {
+            _ = SetTimer(hwnd, PICK_TIMER, 40, None);
+        } else {
+            _ = KillTimer(hwnd, PICK_TIMER);
+        }
+    }
+}
+
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         WM_TASK => {
@@ -117,6 +130,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
         }
         WM_SETTLE => {
             guard((), || engine::with_state(State::settle));
+            0
+        }
+        WM_TIMER if w == PICK_TIMER => {
+            guard((), || engine::with_state(State::keep_picking));
             0
         }
         WM_TIMER => {

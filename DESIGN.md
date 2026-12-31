@@ -112,6 +112,8 @@ the fields show the last one. Try it on the bar and in the Start menu.
 - Text in the page comes from Windows and from files: use `textContent`, never `innerHTML`.
 - The Start menu closes when the editor gets a click, and isn't redrawn while closed. `scene.rs` reads its elements and
   `ui/preview.js` draws them. A picture taken with `RenderTargetBitmap` never arrives while it is closed.
+- No window of ours can lie over the Start menu, so the picker covers it with an element of its own (`Veil`), named
+  `ChiselCover` so that nothing else counts it.
 - XAML's own opacity transition is ignored by the taskbar, so Chisel animates opacity itself (`fade_opacity`).
 - Prettier turns property names to lowercase, which breaks XAML's own. `ui/format.js` shields them.
 

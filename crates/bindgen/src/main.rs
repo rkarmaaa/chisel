@@ -26,6 +26,8 @@ const TAP: &[&str] = &[
     "Windows.UI.Xaml.Media.CompositeTransform",
     "Windows.UI.Xaml.BrushTransition",
     "Windows.UI.Xaml.Media.SolidColorBrush",
+    "Windows.UI.Xaml.Input.PointerRoutedEventArgs",
+    "Windows.UI.Input.PointerPoint",
     "Windows.UI.Xaml.Media.Brush",
     "Windows.UI.Xaml.Media.FontFamily",
     "Windows.UI.Xaml.Controls.ContentPresenter",
@@ -79,6 +81,7 @@ const TAP: &[&str] = &[
     "RegisterClassExW", "CreateWindowExW", "DefWindowProcW", "DestroyWindow", "PostMessageW", "SendMessageTimeoutW",
     "ShowWindow", "SetWindowPos", "SetLayeredWindowAttributes", "GetWindowRect", "GetClientRect", "ClientToScreen",
     "FindWindowW", "FindWindowExW", "GetWindowThreadProcessId", "IsWindow", "IsWindowVisible",
+    "GetAsyncKeyState", "SetWindowLongPtrW", "GWL_EXSTYLE",
     "LoadCursorW", "SetForegroundWindow", "SetFocus", "SetTimer", "KillTimer", "GetDpiForWindow",
     "CreateSolidBrush", "OutputDebugStringW", "GetStockObject",
     // Constants

@@ -12,17 +12,12 @@ Chisel doesn't replace the taskbar. It changes the look of the one Windows draws
 - **CSS if you want it.** The code sits beside the fields, with suggestions as you type, and the two stay in step.
 - **Light.** With the editor closed it uses about 2.5 MB of private memory and almost no CPU.
 
-## Try it
+## Install
 
-You need Windows 11 and [Rust](https://rustup.rs) 1.88 or later.
+Download the installer from the [latest release](https://github.com/rkarmaaa/chisel/releases/latest) and open it. You need
+Windows 11 on an x64 PC, but no administrator.
 
-```powershell
-cargo build --release
-```
-
-```powershell
-.\target\release\chisel.exe
-```
+Windows may say it doesn't recognize the app, because the installer isn't signed. Choose *More info*, then *Run anyway*.
 
 The editor opens in your browser. Its interface is in Italian for now.
 
@@ -31,6 +26,7 @@ The editor opens in your browser. Its interface is in Italian for now.
 ![The editor: elements on the left, fields in the middle, CSS on the right](docs/editor.jpg)
 
 1. **Choose what to change** from the list on the left, or press *Seleziona sulla barra* and click the taskbar.
+   To pick something inside the Start menu or the hidden icons, hold Ctrl while you click to open them, then let go.
 2. **Change the values** in the middle. The tabs above them are for states, such as the active app or the pointer over it.
 3. **Close the tab** when you are done. Your style is already saved and stays on.
 
@@ -95,8 +91,10 @@ another file as an argument.
 | `crates/host` | `chisel.exe`: connection, editor server, icon beside the clock |
 | `crates/bindgen` | regenerates the Windows bindings: `cargo run -p chisel-bindgen` |
 | `ui` | the editor: HTML, CSS and JavaScript without a framework |
+| `installer` | the Windows installer, built by GitHub for every tag `v*` |
 | `design` | logo, trial icons and a sample theme (`grafite.css`) |
 
+You need [Rust](https://rustup.rs) 1.88 or later. `cargo build --release` makes `target\release\chisel.exe`, and
 `cargo build --profile fast` builds quickly and reads `ui/` from disk: reload the page to see a change.
 The code panel uses [CodeMirror](https://codemirror.net) and [Prettier](https://prettier.io), already bundled in `ui`.
 To update them, run `npm ci` and `npm run build` in `ui/codemirror`.
