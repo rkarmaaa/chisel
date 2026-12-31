@@ -1,0 +1,112 @@
+# Chisel design system
+
+For whoever changes Chisel next, person or AI. It says what the product should feel like, which values to use and
+which mistakes not to repeat. `ui/app.css` is the source of truth for values: if this file and the code disagree,
+fix this file.
+
+## What matters, in order
+
+1. **The bar is never at risk.** Closing Chisel gives back exactly what Windows drew.
+2. **It costs nothing when idle.** The light mode (`chisel run`) has no server, window, timer or editor code.
+   Anything heavy belongs to the editor, which only runs when the user opens it.
+3. **Every change shows at once.** A control that changes nothing on the bar must not be shown.
+4. **Shared styles first.** People style all app buttons together. Styling a single app is there, but quieter.
+
+## Look
+
+The editor reads like a code editor crossed with a Notion page: lines of text with values typed in place.
+
+- **Lines, not cards.** One line per group: its name on the left, a thin vertical rule, then fields that wrap.
+  Thin rules divide groups and panels. No cards, tiles, shadows or boxes inside boxes.
+- **Pure greys.** Every background, line and text grey has R = G = B. No tint, ever.
+- **One accent, blue.** It marks what the user has set, what is selected and what has focus. Nothing decorative.
+- **Values are typed.** Never sliders. A number field has its unit beside it; a color shows its HEX code and a square
+  that opens the browser's color picker.
+- **No generic AI look:** gradients, glow, colored icon badges, pill rows, emoji, big rounded corners.
+
+### Colors
+
+Defined in `:root` as `light-dark(light, dark)`. Always use the variable, and always give both values.
+
+| Variable | Light | Dark | For |
+|---|---|---|---|
+| `--ground` | `#ffffff` | `#111111` | page and menus |
+| `--side` | `#f7f7f7` | `#0a0a0a` | side panels and code |
+| `--raise` | `#ececec` | `#212121` | fields, hover, current row |
+| `--line` | `#e2e2e2` | `#262626` | dividing rules |
+| `--text` | `#171717` | `#ededed` | titles, values that are set |
+| `--quiet` | `#5e5e5e` | `#a3a3a3` | labels, buttons |
+| `--faint` | `#737373` | `#808080` | hints, counts, icons at rest |
+| `--accent` | `#2f5fe0` | `#6f97ff` | set, selected, focused |
+| `--green` | `#17714f` | `#5fcfa3` | names of CSS variables |
+| `--gold` | `#7d5a14` | `#e0bb72` | picking on the bar |
+| `--bad` | `#b3261e` | `#ff9b92` | errors |
+
+Code has its own set, `--code-type`, `--code-name`, `--code-state`, `--code-property`, `--code-number` and
+`--code-string`, and shares `--accent`, `--green` and `--faint`. The logo is `#3b6cf0` with a white mark.
+
+### Type and spacing
+
+- Interface: Segoe UI Variable, 13px on 22px lines. Code and values: Cascadia Code, same size and line.
+- Page title 27px/36px, weight 650. Menu titles 20px. Small text 12px, never less except counts (11px).
+- Fields are 24px high in rows of 28px. Side rows are 26px. The header is 44px, the bar under the code 30px.
+- 26px between fields, 9px above and below a line. Radius 4 to 5px, 8px for menus.
+- Number fields are at least 44px wide, HEX fields 88px.
+
+### Icons
+
+Small, inline, in the text color, beside elements, fields and actions: they help to find things at a glance.
+Draw them in `ui/icons.js` on a 24px grid, stroke 1.7, round ends, no fill. Shown at 14 to 16px, never in a badge.
+
+## Words
+
+- The interface, errors and README are in Italian. Code, comments and this file are in English.
+- Capital first letter everywhere, **except the names of fields** (`angoli`, `spessore`) and fill choices, in lowercase.
+- Short and plain, with "tu". Say what happened and what to do: "Non trovo l'immagine C:/foto.png".
+- Name things as people see them ("Pulsanti delle app"), not as Windows does (`TaskListButton`).
+
+## Behavior
+
+- A value that is set turns `--text` and `--accent`; one that comes from Windows or from "Sempre" stays `--faint`.
+- Choose the unit that makes sense first: `%` for what fills its window, `px` for corners and borders, `%` for opacity.
+  Changing the unit converts the value, so nothing moves.
+- Arrow keys change a number: Shift ×10, Alt ×0.1. Clicking a field selects all of it. An empty field removes the value.
+- Clicking a field's name offers variables, making one, and removing the value.
+- Every change can be undone with Ctrl+Z, in the fields and in the code: there is a single history, in `app.js`.
+- Everything works from the keyboard, with a visible focus, in light and dark, and down to 375px wide.
+
+## Adding things
+
+**An element:** a line in `CATALOG` (`ui/catalog.js`). `show` lists its groups; size, margins, padding, position and blur
+appear by themselves where Windows has them. Try each on the real bar and list in `hide` those that change nothing.
+Selectors for the Start menu begin with `StartMenu`.
+
+**A property:** map it in `crates/core/src/map.rs` with a test, add a field in `GROUPS` (`ui/app.js`), offer it in
+`PROPERTIES` (`ui/code.js`) and list it in `docs/css.md`.
+
+**A state:** `State` in `crates/core/src/css.rs`, `STATES` in `ui/catalog.js`, `docs/css.md`.
+
+**A file for the page:** also list it in `ASSETS` (`crates/host/src/server.rs`), or the final program won't serve it.
+
+**A dependency:** only for the editor, bundled into a file in `ui/`. Nothing from the network at run time.
+
+## Mistakes already made
+
+- An `onkeydown` handler that returns `false` cancels the key. `(e) => e.key === 'Enter' && x()` made HEX fields
+  ignore typing. Use braces. Setting `input.value` from a script does not reveal this: test with real key presses.
+- Animated values hide the real ones. Reading a button's background while it is lit and "restoring" it later left
+  buttons lit forever. Save the value beneath the animation (`original()` in `engine.rs`).
+- Never touch the `Setter` objects of a visual state: it crashed Explorer. Reading the names of states is safe.
+- A relative size measured on an element we already changed shrinks at every edit. Count from Windows' own size.
+- `RenderTransform` fails on text that Windows animates: offer margins there.
+- Windows draws nothing for a picture it can't find and doesn't say so. Check and report it.
+- Choosing a tab must not depend on the value it is about to change, or it jumps back.
+
+## Before you finish
+
+1. `cargo test`, `cargo clippy --all-targets`, and `node --test` in `ui`.
+2. On the real bar: the change shows, and after `chisel stop` the bar is identical to before.
+3. Measure `chisel run`: about 2.5 MB of private memory and no CPU while idle.
+4. Look at the editor in light, dark and narrow.
+5. Never overwrite `~/.chisel/style.css`: test with another file (`chisel dev other.css`).
+6. Never simulate keys or open the Start menu while the user is at the computer: their typing ends up there.

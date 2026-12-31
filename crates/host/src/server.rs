@@ -24,6 +24,8 @@ const ASSETS: &[(&str, &str, &str)] = assets![
     "app.css" "text/css",
     "app.js" "text/javascript",
     "catalog.js" "text/javascript",
+    "code.js" "text/javascript",
+    "codemirror.js" "text/javascript",
     "icons.js" "text/javascript",
     "sheet.js" "text/javascript",
     "themes.js" "text/javascript",
@@ -31,6 +33,7 @@ const ASSETS: &[(&str, &str, &str)] = assets![
 ];
 
 const MAX_BODY: usize = 4 << 20;
+const MAX_IMAGE: usize = 32 << 20;
 
 pub struct Options {
     pub file: PathBuf,
@@ -283,6 +286,17 @@ impl Hub {
                 };
                 reply(&stream, if ok { "200 OK" } else { "503 Service Unavailable" }, "text/plain", b"")
             }
+            ("POST", image) if own && image.starts_with("/image/") => {
+                if length > MAX_IMAGE {
+                    return reply(&stream, "413 Content Too Large", "text/plain", "L'immagine supera i 32 MB".as_bytes());
+                }
+                let mut body = vec![0; length];
+                input.read_exact(&mut body)?;
+                match save_image(&image["/image/".len()..], &body) {
+                    Ok(path) => reply(&stream, "200 OK", "text/plain", path.as_bytes()),
+                    Err(e) => reply(&stream, "400 Bad Request", "text/plain", e.as_bytes()),
+                }
+            }
             ("POST", "/autostart/on" | "/autostart/off") if own => {
                 let done = startup::set(path.ends_with("on"));
                 let ok = done.is_ok();
@@ -317,6 +331,30 @@ impl Hub {
             }
         }
     }
+}
+
+/// Keeps a copy of a picture beside the style, never replacing a different one.
+fn save_image(name: &str, bytes: &[u8]) -> Result<String, String> {
+    let (stem, kind) = name.rsplit_once('.').ok_or("Il file non ha un'estensione")?;
+    if !["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"].contains(&kind.to_ascii_lowercase().as_str()) {
+        return Err(format!("“.{kind}” non è un'immagine che Windows sa mostrare qui"));
+    }
+    // Only plain names: nothing that could lead to another folder.
+    if stem.is_empty() || !stem.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+        return Err("Nome del file non valido".into());
+    }
+    let folder = startup::home()?.join("images");
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    for n in 1.. {
+        let path = folder.join(if n == 1 { name.to_string() } else { format!("{stem}-{n}.{kind}") });
+        match std::fs::read(&path) {
+            Ok(old) if old != bytes => continue,
+            Ok(_) => {}
+            Err(_) => std::fs::write(&path, bytes).map_err(|e| e.to_string())?,
+        }
+        return Ok(path.display().to_string());
+    }
+    unreachable!()
 }
 
 /// Development builds read the page from disk, so a reload is enough to see a change.

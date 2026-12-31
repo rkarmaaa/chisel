@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { lineOf, set, values } from './sheet.js';
+import { indentOf, lineOf, reindent, set, setIndent, values } from './sheet.js';
 
 test('adds a rule, then a second declaration, then removes both', () => {
   let t = set('', '#A>B', 'width', '3px');
@@ -49,4 +49,15 @@ test('variables', async () => {
   assert.deepEqual(variables(renameVariable(two, '--a', '--z')), { '--z': 'blue', '--ab': 'var(--z)' });
   assert.equal(resolve('var(--x)', { '--x': 'var(--x)' }), 'var(--x)');
   assert.equal(removeVariable(one, '--a'), '/* mio */\n\nA {\n  color: red;\n  width: calc(red);\n}\n');
+});
+
+test('indentation can be changed, except inside comments', () => {
+  const t = '/* a\n   b */\n#A {\n  width: 3px;\n\n    color: red;\n}\n';
+  const wide = reindent(t, '  ', '    ');
+  assert.equal(wide, '/* a\n   b */\n#A {\n    width: 3px;\n\n        color: red;\n}\n');
+  assert.equal(reindent(wide, '    ', '  '), t);
+  assert.deepEqual([t, wide, '/* x {\n   y */', '#A {\n\ta: 1 }'].map(indentOf), ['  ', '    ', null, '\t']);
+  setIndent('\t');
+  assert.equal(set('', '#A', 'width', '3px'), '#A {\n\twidth: 3px;\n}\n');
+  setIndent('  ');
 });

@@ -432,6 +432,12 @@ impl State {
         self.sheet.keep(start_menu);
         self.brushes.clear();
         self.problems = self.sheet.errors.iter().map(|e| (e.line, e.message.clone())).collect();
+        // Windows draws nothing for a picture that isn't there, and doesn't say so.
+        for d in self.sheet.rules.iter().flat_map(|r| &r.decls) {
+            if let Some(path) = map::local_file(&d.value).filter(|p| !std::path::Path::new(p).is_file()) {
+                self.problems.insert((d.line, format!("Non trovo l'immagine {path}")));
+            }
+        }
         if !units::sheet_needs_sizes(&self.sheet) {
             self.natural.clear();
             self.sized.clear();

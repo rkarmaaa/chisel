@@ -72,13 +72,14 @@
   <section id="code" aria-label="Foglio di stile">
     <div id="grip" role="separator" aria-orientation="vertical" aria-label="Larghezza del CSS" tabindex="0" title="Trascina per ridimensionare"></div>
     <div id="chips" aria-label="Inserisci una variabile"></div>
-    <div class="editor">
-      <pre id="paint" aria-hidden="true"></pre>
-      <textarea id="css" spellcheck="false" autocomplete="off" wrap="off" aria-label="CSS"></textarea>
-      <ul id="suggest" role="listbox" aria-label="Variabili" hidden></ul>
-    </div>
+    <div id="css"></div>
     <ul id="problems" aria-label="Problemi"></ul>
-    <p id="file"></p>
+    <footer>
+      <span id="file"></span>
+      <span id="caret"></span>
+      <button id="indent" title="Rientro"></button>
+      <span id="size" title="Dimensione del file"></span>
+    </footer>
   </section>
 </main>
 

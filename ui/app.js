@@ -1,6 +1,7 @@
 import { appName, CATALOG, matches, short, STATES, withState } from './catalog.js';
+import { codeEditor } from './code.js';
 import { icon } from './icons.js';
-import { countUses, normalize, removeVariable, renameVariable, resolve, rules, set, setVariable, values, variables } from './sheet.js';
+import { countUses, indentOf, normalize, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables } from './sheet.js';
 import { exportTheme, localFiles, readTheme, THEMES } from './themes.js';
 
 const $ = (id) => document.getElementById(id);
@@ -135,8 +136,8 @@ function replaceText(next, remember = true, own = false) {
     future.length = 0;
   }
   text = next;
-  if ($('css').value !== text) $('css').value = text;
-  paintCode();
+  code.show(text);
+  drawFooter();
   $('undo').disabled = !past.length;
   $('redo').disabled = !future.length;
   if (remember) pushCss();
@@ -188,21 +189,57 @@ addEventListener('keydown', (e) => {
 
 // ---- CSS editor ----------------------------------------------------------------------------
 
-const TOKENS = /(\/\*[\s\S]*?(?:\*\/|$))|([^{};/]+)(?=\{)|([\w-]+)(?=\s*:)|(:[^;{}]+)/g;
-function paintCode() {
-  const out = [];
-  let at = 0;
-  for (const m of text.matchAll(TOKENS)) {
-    out.push(text.slice(at, m.index), el('span', { className: m[1] ? 'c' : m[2] ? 's' : m[3] ? 'p' : 'v', textContent: m[0] }));
-    at = m.index + m[0].length;
-  }
-  $('paint').replaceChildren(...out, text.slice(at) + '\n');
+const code = codeEditor($('css'), {
+  onType: (next) => replaceText(next),
+  onMove: () => drawFooter(),
+  know: {
+    selectors() {
+      const all = new Map(known().filter((k) => !k.sel.includes(' ')).map((k) => [k.sel, k.name]));
+      // A Start menu element is written after the word StartMenu, so its last part stands for it.
+      for (const k of known()) if (!all.has(k.sel.split(' ').at(-1))) all.set(k.sel.split(' ').at(-1), k.name);
+      for (const n of nodes) for (const name of [n.id && !/[^\w-]/.test(n.id) && `#${n.id}`, short(n.ty)]) if (name && !all.has(name)) all.set(name, '');
+      // The ones people style first, then the rest of the tree.
+      return [...all].map(([label, detail]) => ({ label, detail, boost: detail ? 60 : 0 }));
+    },
+    states: () => Object.entries(STATES).map(([s, [detail]]) => ({ label: `:${s}`, detail: detail.toLowerCase() })),
+    variables: () => variables(text),
+    swatch: (value) => swatch(value),
+  },
+});
+
+// ---- The bar under the code ----------------------------------------------------------------
+
+const INDENTS = { 2: '  ', 3: '   ', 4: '    ', 8: '        ', tab: '\t' };
+let indent = INDENTS[localStorage.indent] ? localStorage.indent : '2';
+const indentName = (i) => (i === 'tab' ? 'Tabulazioni' : `${i} spazi`);
+function useIndent(next, change = true) {
+  // An undo can leave the text with another one than the setting.
+  const old = indentOf(text) ?? INDENTS[indent];
+  indent = localStorage.indent = next;
+  setIndent(INDENTS[next]);
+  code.setIndent(INDENTS[next]);
+  $('indent').firstChild.textContent = indentName(next);
+  if (change && old !== INDENTS[next]) replaceText(reindent(text, old, INDENTS[next]), true, true);
 }
-$('css').oninput = () => {
-  replaceText($('css').value);
-  suggest();
+$('indent').append('', icon('caret'));
+$('indent').onclick = () => {
+  const menu = $('unit-menu');
+  menu.replaceChildren(...Object.keys(INDENTS).map((i) => el('button', { role: 'option', ariaSelected: String(i === indent), onclick() {
+    menu.hidePopover();
+    useIndent(i);
+    $('indent').focus();
+  } }, el('b', { textContent: i === 'tab' ? 'Tab' : i }), el('span', { textContent: i === 'tab' ? 'tabulazioni' : 'spazi' }))));
+  showBy(menu, $('indent'));
 };
-$('css').onscroll = () => ($('paint').style.translate = `${-$('css').scrollLeft}px ${-$('css').scrollTop}px`);
+
+const bytes = new TextEncoder();
+function drawFooter() {
+  const size = bytes.encode(text).length;
+  $('size').textContent = size < 1000 ? `${size} byte` : `${(size / 1000).toLocaleString('it', { maximumFractionDigits: 1 })} KB`;
+  const [line, column] = code.position();
+  $('caret').textContent = `Riga ${line}, col ${column}`;
+}
+
 // The line between the page and the code can be dragged; a double click puts it back.
 const codeWidth = (px) => {
   if (px) document.body.style.setProperty('--code', `${Math.round(px)}px`);
@@ -228,17 +265,9 @@ $('code-toggle').onclick = () => {
   $('code-toggle').ariaPressed = String(!hidden);
 };
 
-function goToLine(line) {
-  const lines = text.split('\n');
-  const start = lines.slice(0, line - 1).join('\n').length + (line > 1 ? 1 : 0);
-  $('css').focus();
-  $('css').setSelectionRange(start, start + (lines[line - 1]?.length ?? 0));
-  $('css').scrollTop = (line - 4) * 22;
-}
-
 function drawProblems() {
   $('problems').replaceChildren(
-    ...errors.map((e) => el('li', {}, el('button', { textContent: `Riga ${e.line}: ${e.message}`, onclick: () => goToLine(e.line) }))),
+    ...errors.map((e) => el('li', {}, el('button', { textContent: `Riga ${e.line}: ${e.message}`, onclick: () => code.goTo(e.line) }))),
   );
 }
 
@@ -618,9 +647,12 @@ function openUnits(mark, f, units, now, pick) {
     } }, el('b', { textContent: u === 'deg' ? '°' : u || '×1' }), el('span', { textContent: UNIT_NAMES[u] }), el('small', { textContent: inUnit(base, u, f) }));
     return b;
   }));
+  showBy(menu, mark);
+}
+function showBy(menu, mark) {
   menu.showPopover();
   const at = mark.getBoundingClientRect();
-  menu.style.left = `${Math.min(at.left - 6, innerWidth - menu.offsetWidth - 8)}px`;
+  menu.style.left = `${Math.max(8, Math.min(at.left - 6, innerWidth - menu.offsetWidth - 8))}px`;
   menu.style.top = `${at.bottom + 4 + menu.offsetHeight > innerHeight ? at.top - menu.offsetHeight - 4 : at.bottom + 4}px`;
   (menu.querySelector('[aria-selected=true]') ?? menu.firstChild).focus();
 }
@@ -681,12 +713,10 @@ const KINDS = {
   },
   // People paste paths; the CSS needs url("…").
   path(f, box, id) {
-    const input = el('input', { id, placeholder: f.hint, ariaLabel: f.label, spellcheck: false, autocomplete: 'off' });
-    input.onchange = () => change(f.name, toUrl(input.value));
-    box.append(input);
+    const show = imageInput(box, { ...f, id }, (v) => change(f.name, v));
     return {
       sync(v) {
-        if (document.activeElement !== input) input.value = fromUrl(v);
+        show(v);
         return v !== undefined;
       },
     };
@@ -820,9 +850,7 @@ function fillEditor() {
   });
 
   const image = line('File', 'image');
-  const path = el('input', { placeholder: 'C:/immagini/sfondo.png', spellcheck: false, ariaLabel: 'File immagine' });
-  path.onchange = () => change('background', toUrl(path.value));
-  image.box.append(path);
+  const showImage = imageInput(image.box, { label: 'File immagine', hint: 'C:/immagini/sfondo.png' }, (v) => change('background', v));
   for (const f of [color, ends, second, turn, image]) {
     f.r.classList.add('set');
     f.r.clear = () => change('background', null);
@@ -830,10 +858,12 @@ function fillEditor() {
 
   const panes = { Originale: [], Nessuno: [], Colore: [color.r, swatches], Sfumatura: [ends.r, second.r, turn.r], Immagine: [image.r] };
   let tab = null;
+  let choosing = false; // the picture tab is open and has no picture yet
   const looks = { Originale: 'undo', Nessuno: 'none', Colore: 'drop', Sfumatura: 'gradient', Immagine: 'image' };
   const tabs = el('span', { className: 'tabs' }, ...Object.keys(panes).map((name) => el('button', {
     onclick() {
       tab = name;
+      choosing = name === 'Immagine';
       if (name === 'Originale') change('background', null);
       else if (name === 'Nessuno') change('background', 'transparent');
       else if (name === 'Sfumatura') writeGradient();
@@ -846,8 +876,9 @@ function fillEditor() {
     tabs.firstChild.lastChild.textContent = state ? 'come sempre' : 'originale';
     tagVariable(color.r, color.label, own.background, 'color');
     const found = v === undefined ? 'Originale' : v === 'transparent' || v === 'none' ? 'Nessuno' : v.startsWith('linear-gradient') ? 'Sfumatura' : v.startsWith('url(') ? 'Immagine' : 'Colore';
-    // The picture tab stays open while its path is still empty.
-    if (tab !== 'Immagine' || found !== 'Originale') tab = found;
+    if (found === 'Immagine') choosing = false;
+    // Until a picture is chosen, the background is still the one from before.
+    if (!choosing) tab = found;
     [...tabs.children].forEach((t, i) => (t.ariaPressed = String(Object.keys(panes)[i] === tab)));
     for (const [name, rows] of Object.entries(panes)) rows.forEach((r) => (r.hidden = name !== tab));
     if (found === 'Colore') showColor(readColor(v) ?? ['#2B2B2B', 1]);
@@ -856,9 +887,30 @@ function fillEditor() {
     showAngle(angle);
     showFrom(readColor(from));
     showTo(readColor(to));
-    if (document.activeElement !== path) path.value = found === 'Immagine' ? fromUrl(v) : '';
+    showImage(found === 'Immagine' ? v : '');
   });
   return [tabs, ...Object.values(panes).flat()];
+}
+
+/** A path to type or paste, and a button that picks a file. */
+function imageInput(box, { id = '', label, hint }, write) {
+  const path = el('input', { id, placeholder: hint, ariaLabel: label, spellcheck: false, autocomplete: 'off' });
+  path.onchange = () => write(toUrl(path.value));
+  const file = el('input', { type: 'file', accept: '.png,.jpg,.jpeg,.webp,.gif,.bmp,.ico', hidden: true });
+  file.onchange = async () => {
+    const [f] = file.files;
+    file.value = '';
+    if (!f) return;
+    // A page never learns where a file is, so Chisel keeps a copy beside the style.
+    const name = f.name.normalize('NFD').replace(/[^\w.-]+/g, '-').replace(/^[-.]+/, '');
+    const saved = await post(`/image/${name}`, f);
+    if (!saved?.ok) return toast((await saved?.text()) || 'Non riesco a copiare l’immagine');
+    write(toUrl(await saved.text()));
+  };
+  box.append(path, el('button', { className: 'choose', textContent: 'Scegli', onclick: () => file.click() }), file);
+  return (v) => {
+    if (document.activeElement !== path) path.value = fromUrl(v);
+  };
 }
 
 const toUrl = (path) => {
@@ -1029,26 +1081,18 @@ function tagVariable(row, label, raw, type) {
   row.classList.toggle('uses', !!name);
 }
 
-// In the code: a strip to click, and suggestions while typing.
+// Above the code: a strip to click.
 
 function drawChips(all) {
   const names = Object.keys(all);
   const make = el('button', { title: 'Seleziona un valore nel CSS e premi qui per farne una variabile', onclick: extract, textContent: '+ Variabile' });
-  $('chips').replaceChildren(...names.map((n) => el('button', { title: `Inserisci var(${n}), ora ${all[n]}`, onclick: () => insert($('css').selectionStart, $('css').selectionEnd, n) }, swatch(all[n]), n)), make);
+  $('chips').replaceChildren(...names.map((n) => el('button', { title: `Inserisci var(${n}), ora ${all[n]}`, onclick: () => code.insert(`var(${n})`) }, swatch(all[n]), n)), make);
 }
 // Clicking must not take the caret away from the code.
-$('chips').onpointerdown = $('suggest').onpointerdown = (e) => e.preventDefault();
-
-function insert(from, to, name) {
-  const css = $('css');
-  css.focus();
-  css.setRangeText(`var(${name})`, from, to, 'end');
-  $('suggest').hidden = true;
-  replaceText(css.value, true, true);
-}
+$('chips').onpointerdown = (e) => e.preventDefault();
 
 function extract() {
-  const { selectionStart: from, selectionEnd: to } = $('css');
+  const { from, to } = code.selection();
   const value = text.slice(from, to).replace(/;$/, '').trim();
   if (!value) return showVariables(true);
   if (/[{}:;]/.test(value)) return toast('Seleziona solo un valore, per esempio #3B6CF0');
@@ -1057,53 +1101,6 @@ function extract() {
   replaceText(setVariable(`${text.slice(0, at)}var(${name})${text.slice(at + value.length)}`, name, value), true, true);
   toast(`Creata ${name}`);
 }
-
-let found = null; // { from, to, names, at }
-function suggest(force = false) {
-  const css = $('css');
-  const caret = css.selectionStart;
-  const line = text.slice(text.lastIndexOf('\n', caret - 1) + 1, caret);
-  // Only where a value goes, not where a variable is being declared.
-  const m = line.match(/:.*?((?:var\(\s*)?(?:--)?[\p{L}\d_-]*)$/u);
-  const typed = m?.[1].replace(/^var\(\s*/, '') ?? '';
-  const asked = force || m?.[1].startsWith('var(') || typed.startsWith('--') || /^\p{L}{2,}/u.test(typed);
-  const all = variables(text);
-  const word = typed.replace(/^-+/, '').toLowerCase();
-  const names = m && asked ? Object.keys(all).filter((n) => n.toLowerCase().includes(word)) : [];
-  $('suggest').hidden = !names.length;
-  if (!names.length) return void (found = null);
-  found = { from: caret - m[1].length, to: caret + (text[caret] === ')' && m[1].startsWith('var(') ? 1 : 0), names, at: 0 };
-  $('suggest').replaceChildren(...names.map((n) => el('li', { role: 'option', onclick: () => insert(found.from, found.to, n) }, swatch(all[n]), n, el('small', { textContent: all[n] }))));
-  mark();
-  const ctx = (suggest.canvas ??= new OffscreenCanvas(1, 1).getContext('2d'));
-  ctx.font = getComputedStyle(css).font;
-  const row = text.slice(0, caret).split('\n').length;
-  const box = $('suggest');
-  const left = 16 + ctx.measureText(line.slice(0, line.length - m[1].length)).width - css.scrollLeft;
-  const below = 16 + row * 22 - css.scrollTop + 2;
-  box.style.left = `${Math.max(8, Math.min(left, css.clientWidth - box.offsetWidth - 8))}px`;
-  box.style.top = `${below + box.offsetHeight > css.clientHeight ? below - 26 - box.offsetHeight : below}px`;
-}
-function mark() {
-  [...$('suggest').children].forEach((li, i) => (li.ariaSelected = String(i === found.at)));
-  $('suggest').children[found.at].scrollIntoView({ block: 'nearest' });
-}
-$('css').addEventListener('keydown', (e) => {
-  if (e.ctrlKey && e.key === ' ') {
-    e.preventDefault();
-    return suggest(true);
-  }
-  if ($('suggest').hidden || !found) return;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    found.at = (found.at + (e.key === 'ArrowDown' ? 1 : found.names.length - 1)) % found.names.length;
-    mark();
-  } else if (e.key === 'Enter' || e.key === 'Tab') insert(found.from, found.to, found.names[found.at]);
-  else if (e.key === 'Escape') $('suggest').hidden = true;
-  else return;
-  e.preventDefault();
-  e.stopPropagation();
-});
-$('css').onblur = () => ($('suggest').hidden = true);
 
 // ---- XAML properties -----------------------------------------------------------------------
 
@@ -1168,6 +1165,8 @@ $('export').onclick = () => {
   const files = localFiles(text);
   toast(files.length ? `Tema esportato. Usa ${files.length === 1 ? "un'immagine" : `${files.length} immagini`} del tuo PC: altrove non si vedrà.` : 'Tema esportato');
 };
+
+useIndent(indent, false);
 
 // ---- Settings ------------------------------------------------------------------------------
 

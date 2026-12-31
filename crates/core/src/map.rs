@@ -321,6 +321,11 @@ fn url(v: &str) -> Result<String, String> {
     Ok(if raw.contains("://") || raw.starts_with("ms-") { raw } else { format!("file:///{raw}") })
 }
 
+/// The file a `url(…)` stands for, if it is on this computer.
+pub fn local_file(v: &str) -> Option<String> {
+    url(v).ok()?.strip_prefix("file:///").map(Into::into)
+}
+
 fn fill(v: &str) -> Result<Fill, String> {
     if v == "none" {
         return Ok(Fill::None);

@@ -40,6 +40,26 @@ export function rules(text) {
   }
 }
 
+let indent = '  ';
+/** What new declarations are indented with. */
+export const setIndent = (unit) => (indent = unit);
+
+/** What a text is indented with, or null if nothing in it is. */
+export const indentOf = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').match(/\{[^\S\n]*\n(\t| +)\S/)?.[1] ?? null;
+
+/** The same text with every level of indentation written another way. Comments keep theirs. */
+export function reindent(text, from, to) {
+  let comment = false;
+  return text.split('\n').map((line) => {
+    const inside = comment;
+    comment = comment ? !line.includes('*/') : /\/\*(?!.*\*\/)/.test(line);
+    if (inside) return line;
+    let levels = 0;
+    while (line.startsWith(from, levels * from.length)) levels++;
+    return to.repeat(levels) + line.slice(levels * from.length);
+  }).join('\n');
+}
+
 /** The last rule wins, as it does in the cascade. */
 const find = (text, selector) => rules(text).findLast((r) => r.selector === normalize(selector));
 
@@ -53,7 +73,7 @@ export function set(text, selector, name, value) {
   if (!rule) {
     if (value === null) return text;
     const gap = text === '' ? '' : text.endsWith('\n\n') ? '' : text.endsWith('\n') ? '\n' : '\n\n';
-    return `${text}${gap}${normalize(selector)} {\n  ${name}: ${value};\n}\n`;
+    return `${text}${gap}${normalize(selector)} {\n${indent}${name}: ${value};\n}\n`;
   }
   const old = rule.decls.findLast((d) => d.name === name);
   if (old && value !== null) {
@@ -75,9 +95,9 @@ export function set(text, selector, name, value) {
   if (last) {
     const semi = text[last.to - 1] === ';' ? '' : ';';
     const inline = !text.slice(rule.open, rule.close).includes('\n');
-    return `${text.slice(0, last.to)}${semi}${inline ? ' ' : '\n  '}${name}: ${value};${text.slice(last.to)}`;
+    return `${text.slice(0, last.to)}${semi}${inline ? ' ' : `\n${indent}`}${name}: ${value};${text.slice(last.to)}`;
   }
-  return `${text.slice(0, rule.open + 1)}\n  ${name}: ${value};\n${text.slice(rule.open + 1).replace(/^[ \t]*\n/, '')}`;
+  return `${text.slice(0, rule.open + 1)}\n${indent}${name}: ${value};\n${text.slice(rule.open + 1).replace(/^[ \t]*\n/, '')}`;
 }
 
 // ---- Variables -----------------------------------------------------------------------------
@@ -94,7 +114,7 @@ export function setVariable(text, name, value) {
   if (roots(text).length) return set(text, ':root', name, value);
   // Before the rules that use it, but after the comment a file starts with.
   const at = text.match(/^\s*(\/\*[\s\S]*?\*\/\s*)?/)[0].length;
-  return `${text.slice(0, at)}:root {\n  ${name}: ${value};\n}\n\n${text.slice(at)}`;
+  return `${text.slice(0, at)}:root {\n${indent}${name}: ${value};\n}\n\n${text.slice(at)}`;
 }
 
 const use = (name) => new RegExp(`var\\(\\s*${name}\\s*(?:,[^()]*)?\\)`, 'g');

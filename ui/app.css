@@ -12,6 +12,12 @@
   --gold: light-dark(#7d5a14, #e0bb72);
   --green: light-dark(#17714f, #5fcfa3);
   --bad: light-dark(#b3261e, #ff9b92);
+  --code-type: light-dark(#8a5a00, #e0bb72);
+  --code-name: light-dark(#0b6a85, #7cc7e8);
+  --code-state: light-dark(#7a3fc4, #c3a2ff);
+  --code-property: light-dark(#3d3d3d, #c9c9c9);
+  --code-number: light-dark(#a34714, #f0a070);
+  --code-string: light-dark(#17714f, #5fcfa3);
   --mono: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
   font: 13px/22px "Segoe UI Variable Text", "Segoe UI", sans-serif;
 }
@@ -134,6 +140,8 @@ input[type=checkbox]:checked { border-color: var(--accent); background: var(--ac
 #props dt, #props dd { overflow-wrap: anywhere; }
 #props dd { color: var(--faint); }
 
+.choose { min-height: 24px; margin-left: 4px; font: 13px/22px "Segoe UI Variable Text", "Segoe UI", sans-serif; background: var(--raise); color: var(--text); }
+
 /* Variables */
 .add { display: flex; align-items: center; gap: 2px; padding-bottom: 10px; border-bottom: 1px solid var(--line); color: var(--faint); }
 .add span { margin-right: 6px; }
@@ -151,27 +159,46 @@ code { font: 13px var(--mono); color: var(--green); }
 #grip:is(:hover, :active, :focus-visible) { background: linear-gradient(var(--accent), var(--accent)) 3px 0 / 1px 100% no-repeat; outline: 0; }
 #code { position: relative; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--side); }
 #chips { display: flex; flex-wrap: wrap; gap: 0 2px; max-height: 88px; overflow: auto; padding: 8px 10px; border-bottom: 1px solid var(--line); }
-#chips button, #suggest li, #var-menu button { font: 12px var(--mono); }
+#chips button, #var-menu button { font: 12px var(--mono); }
 #chips button { min-height: 24px; padding: 0 6px; color: var(--green); }
 #chips button:last-child { font: inherit; color: var(--faint); }
 .swatch { width: 10px; height: 10px; flex: none; border-radius: 2px; box-shadow: inset 0 0 0 1px light-dark(#0002, #fff3); }
-.editor { position: relative; flex: 1; min-height: 0; overflow: hidden; }
-#paint, #css { position: absolute; inset: 0; margin: 0; padding: 12px 16px; border: 0; font: 13px/22px var(--mono); tab-size: 2; white-space: pre; }
-#paint { pointer-events: none; width: max-content; min-width: 100%; min-height: 100%; }
-#css { width: 100%; height: 100%; resize: none; background: none; color: transparent; caret-color: var(--text); overflow: auto; outline: 0; scrollbar-width: thin; }
-#css::selection { background: #5a86ff59; color: transparent; }
-.c { color: var(--faint); }
-.s { color: var(--text); }
-.p { color: var(--quiet); }
-.v { color: var(--accent); }
+#css { flex: 1; min-height: 0; }
+#css .cm-editor { height: 100%; color: var(--quiet); outline: 0; }
+#css .cm-scroller { font: 13px/22px var(--mono); scrollbar-width: thin; }
+#css .cm-content { padding: 10px 0; caret-color: var(--text); }
+#css .cm-line { padding: 0 16px 0 8px; }
+#css .cm-cursor { border-left: 2px solid var(--text); }
+#css .cm-gutters { border: 0; background: var(--side); color: light-dark(#a0a0a0, #4d4d4d); }
+#css .cm-lineNumbers .cm-gutterElement { min-width: 34px; padding: 0 6px 0 8px; }
+#css .cm-activeLine { background: light-dark(#0000000a, #ffffff0a); }
+#css .cm-activeLineGutter { background: none; color: var(--quiet); }
+#css .cm-editor .cm-selectionBackground { background: light-dark(#2f5fe033, #6f97ff40) !important; }
+#css .cm-editor .cm-matchingBracket { background: none; outline: 1px solid var(--faint); border-radius: 2px; }
+#css .cm-editor .cm-nonmatchingBracket { background: none; color: var(--bad); }
+#css .cm-selectionMatch { background: light-dark(#0000000f, #ffffff14); }
+#css .cm-panels { border-color: var(--line); background: var(--side); color: var(--quiet); }
+#css .cm-search { padding: 6px 30px 6px 10px; font: 13px/22px "Segoe UI Variable Text", "Segoe UI", sans-serif; }
+#css .cm-search input[type=text], #css .cm-search input:not([type]) { height: 26px; margin: 2px 4px 2px 0; padding: 0 8px; border: 0; background: var(--raise); font-size: 13px; }
+#css .cm-search .cm-button { background: none; border: 0; font-size: 13px; }
+#css .cm-search .cm-button:hover { background: var(--raise); }
+#css .cm-search label { display: inline-flex; align-items: center; font-size: 13px; }
+.cm-tooltip-autocomplete ul { max-height: 242px !important; min-width: 220px !important; font: 12px var(--mono) !important; scrollbar-width: thin; }
+.cm-tooltip-autocomplete ul li { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 8px !important; border-radius: 5px; }
+.cm-tooltip-autocomplete ul li[aria-selected] { background: var(--raise) !important; color: var(--text) !important; }
+.cm-tooltip-autocomplete i { display: none; }
+.cm-completionMatchedText { text-decoration: none !important; color: var(--accent); }
+.cm-completionDetail { margin-left: auto !important; padding-left: 16px; color: var(--faint); font-style: normal !important; }
+#code footer { display: flex; align-items: center; height: 30px; padding: 0 12px 0 16px; border-top: 1px solid var(--line); color: var(--faint); font-size: 12px; white-space: nowrap; }
+#file { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#caret { margin: 0 6px 0 12px; font-variant-numeric: tabular-nums; }
+#indent { min-height: 22px; gap: 2px; padding: 0 5px; color: inherit; }
+#indent svg.i { width: 12px; height: 12px; }
+#size { margin-left: 6px; font-variant-numeric: tabular-nums; }
 #problems { max-height: 30%; overflow: auto; }
 #problems button { width: 100%; padding: 6px 16px; border-radius: 0; color: var(--bad); text-align: left; }
-#file { padding: 7px 16px; border-top: 1px solid var(--line); color: var(--faint); font: 11px/18px var(--mono); overflow-wrap: anywhere; }
-#suggest { position: absolute; z-index: 2; min-width: 190px; max-width: calc(100% - 16px); max-height: 190px; overflow: auto; }
-#suggest, [popover] { padding: 5px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); color: var(--text); box-shadow: 0 8px 28px light-dark(#0002, #000c); }
-#suggest li { display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 8px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
-#suggest li[aria-selected=true] { background: var(--raise); }
-#suggest small, #var-menu small { margin-left: auto; padding-left: 16px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
+[popover], .cm-editor .cm-tooltip.cm-tooltip-autocomplete { padding: 5px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); color: var(--text); box-shadow: 0 8px 28px light-dark(#0002, #000c); }
+#var-menu small { margin-left: auto; padding-left: 16px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; }
 #var-menu { margin: 0; min-width: 190px; max-width: 300px; }
 #var-menu button { width: 100%; color: var(--text); text-align: left; }
 #unit-menu { margin: 0; min-width: 230px; }
