@@ -38,6 +38,26 @@ fn is_button(ty: &str) -> bool {
 
 /// The strip behind the search box of the Start menu. Windows leaves it empty, so there is a box of ours to style.
 pub const SEARCH_AREA: &str = "SearchArea";
+/// The room Windows leaves around the search field: top, right, bottom, left.
+const STRIP: [f32; 4] = [16.0, 32.0, 16.0, 32.0];
+/// A pinned app takes this much of the Start menu, and a folder this much with the gaps after it.
+const TILE: (f32, f32) = (96.0, 84.0);
+const FOLDER: f32 = 156.0;
+/// Between the box of a folder and its icons.
+const FOLDER_PADDING: f32 = 10.0;
+const FOLDER_GAP: (f32, f32) = (12.0, 27.0);
+const FOLDER_COLUMNS: usize = 4;
+/// What is left free beside the folders, so that they end where the button above them does.
+const FOLDERS_BESIDE: f32 = 117.0;
+
+/// The folders of the Start menu, as a grid that fills the menu.
+struct Folders {
+    rows: f32,
+    gap: f32,
+    columns: usize,
+    width: f32,
+    line: usize,
+}
 
 /// Icon fonts keep their symbols in Unicode's private use area.
 fn is_symbol(text: &str) -> bool {
@@ -250,6 +270,8 @@ pub struct State {
     /// The box behind the search field, and what holds it.
     search_area: Option<(Panel, UIElement)>,
     start_menu: bool,
+    /// The row the search strip is in, with the height Windows gives it.
+    strip_row: Option<(RowDefinition, GridLength)>,
     /// How big Windows makes each element, known while the sheet has lengths relative to it.
     natural: HashMap<Handle, (f32, f32)>,
     /// Elements to hear from when their size changes: windows, and what has no size yet.
@@ -323,6 +345,7 @@ impl State {
             widths: HashMap::new(),
             search_area: None,
             start_menu: false,
+            strip_row: None,
             natural: HashMap::new(),
             sized: HashMap::new(),
             dirty: HashSet::new(),
@@ -402,6 +425,13 @@ impl State {
         }
         let dirty = std::mem::take(&mut self.dirty);
         if !self.sheet.rules.is_empty() {
+            // How many apps are pinned decides how tall their list is.
+            if self.start_menu {
+                // The list of the folders comes before them, and is only known by them.
+                for list in [self.named("StartMenuPinnedList"), self.named("AllListHeading"), self.folder_list()].into_iter().flatten() {
+                    self.style(list);
+                }
+            }
             let mut done = HashSet::new();
             self.watch(dirty.iter().copied().collect());
             for h in dirty {
@@ -725,8 +755,8 @@ impl State {
             server::emit(json!({ "t": "error", "message": format!("Non riesco a preparare la fascia della ricerca: {}", e.message()) }));
         }
         // What is below looks different once the strip is empty.
-        let below = self.nodes.iter().find(|(_, n)| &*n.name == "AcrylicOverlay").map(|(h, _)| *h);
-        self.dirty.extend(below);
+        let around = ["AcrylicOverlay", "SearchBoxToggleButton"].map(|name| self.named(name));
+        self.dirty.extend(around.into_iter().flatten());
     }
 
     fn insert_search_area(&mut self, row: Handle, content: Handle) -> windows_core::Result<()> {
@@ -742,6 +772,9 @@ impl State {
         border.SetBackground(&SolidColorBrush::CreateInstanceWithColor(Color::default())?)?;
         let border: FrameworkElement = border.cast()?;
         border.SetName(SEARCH_AREA)?;
+        // Empty, it takes no notice; the editor reads here how much room there is.
+        let [t, r, b, l] = STRIP;
+        border.cast::<Border>()?.SetPadding(Thickness { left: l.into(), top: t.into(), right: r.into(), bottom: b.into() })?;
         Grid::SetRow(&border, Grid::GetRow(&row)?)?;
         Grid::SetColumnSpan(&border, 99)?;
         let border: UIElement = border.cast()?;
@@ -762,7 +795,237 @@ impl State {
         map::is_clear(&own.value).then(|| [make("background", "transparent"), make("border-width", "0px")])
     }
 
+    /// The line above the bar, as the border of the preview of the windows.
+    fn bar_line(&self) -> Option<Decl> {
+        let line = self.nodes.iter().find(|(h, n)| {
+            &*n.name == "BackgroundStroke" && self.ancestors(**h).any(|a| self.is_a(a, "TaskbarFrame"))
+        });
+        let said = self.sheet.cascade(&View(self, *line?.0, States::Current)).into_iter().rfind(|d| d.name.starts_with("background"))?;
+        map::parse_color(&said.value).ok()?;
+        Some(Decl { name: "border-color".into(), important: false, ..said.clone() })
+    }
+
+    fn named(&self, name: &str) -> Option<Handle> {
+        self.nodes.iter().find(|(_, n)| &*n.name == name).map(|(h, _)| *h)
+    }
+
+    /// What the style says of an element, in pixels.
+    fn said(&mut self, h: Handle, name: &str) -> Option<Decl> {
+        let mut found: Vec<Decl> = self.sheet.cascade(&View(self, h, States::Current)).into_iter().filter(|d| d.name == name).cloned().collect();
+        self.resolve_lengths(h, &mut found);
+        found.pop()
+    }
+
+    /// `gap: 8px 12px`: between the rows, then between the columns.
+    fn gap(&mut self, h: Handle) -> Option<(f32, f32, usize)> {
+        let d = self.said(h, "gap")?;
+        let [rows, columns, ..] = map::edges(&d.value)?;
+        Some((rows.max(0.0), columns.max(0.0), d.line))
+    }
+
+    /// Windows spreads the room in the Start menu over many elements, some without a name. Here what a style says of the
+    /// ones people know reaches those: the padding of the search strip, and the gap between pinned apps or folders.
+    fn arrange(&mut self, h: Handle, decls: &mut Vec<Decl>) -> Option<()> {
+        let node = self.nodes.get(&h)?;
+        let (name, ty) = (node.name.clone(), short_type(&node.ty).to_string());
+        let parent = node.parent;
+        let children = node.children.clone();
+        let px = |name: &str, value: String, line| Decl { name: name.into(), value, line, important: false };
+        let mut give = |d: Decl| {
+            if !decls.iter().any(|o| o.name == d.name) {
+                decls.insert(0, d);
+            }
+        };
+        match (&*name, &*ty) {
+            ("PinnedList", _) => decls.retain(|d| d.name != "gap"),
+            (_, "CategoryControl") => decls.retain(|d| d.name != "gap" && (d.name != "grid-template-columns" || map::columns(&d.value).is_none())),
+            ("SearchBoxToggleButton", _) => {
+                let area = self.named(SEARCH_AREA)?;
+                let d = self.said(area, "padding")?;
+                let [t, r, b, l] = map::edges(&d.value)?;
+                // It is centered in the strip, and Windows has moved both of its ends already.
+                give(px("margin", format!("{t}px {}px {b}px {}px", r - STRIP[1] + 4.0, l - STRIP[3]), d.line));
+            }
+            (_, "GridViewItem") if children.iter().any(|c| self.name_of(*c) == "RootGrid") => {
+                let mut inside = children;
+                for _ in 0..2 {
+                    inside = inside.iter().flat_map(|c| self.children(*c).to_vec()).collect();
+                }
+                let folder = inside.into_iter().find(|c| self.is_a(*c, "CategoryControl"))?;
+                if let Some(line) = self.hidden(folder) {
+                    // Its place goes too.
+                    give(px("display", "none".into(), line));
+                }
+                let f = self.folders(folder)?;
+                // The gaps of Windows are a margin inside, which it holds with an animation. So this one makes up the difference.
+                let more = f.rows - FOLDER_GAP.0;
+                give(px("margin", format!("{}px {}px {}px 0px", more * 0.75, f.gap - FOLDER_GAP.1, more * 0.25), f.line));
+            }
+            ("AllListHeading", _) => {
+                // Without what it is the title of, it would head nothing.
+                let folder = self.any_folder()?;
+                let line = self.hidden(folder)?;
+                give(px("display", "none".into(), line));
+            }
+            (_, "ItemsWrapGrid") if self.folder_list() == Some(h) => {
+                let folder = self.any_folder()?;
+                let f = self.folders(folder)?;
+                // The gap after the last one is outside of what is seen.
+                give(px("margin", format!("0px {}px 11px 64px", (FOLDERS_BESIDE - 66.0 - f.gap - 2.0).min(0.0)), f.line));
+                give(px("grid-template-columns", format!("repeat({}, 1fr)", f.columns), f.line));
+            }
+            ("", "Border") | ("SeeAllButton" | "ScrollViewer", _) if self.name_of(parent) == "RootGrid" => {
+                let folder = self.nodes.get(&parent)?.parent;
+                if !self.is_a(folder, "CategoryControl") {
+                    return None;
+                }
+                let f = self.folders(folder)?;
+                let square = f.width.min(FOLDER);
+                match &*name {
+                    "ScrollViewer" if f.width < FOLDER => {
+                        // Four icons as big as there is room for.
+                        let less = square - FOLDER + FOLDER_PADDING;
+                        give(px("margin", format!("{FOLDER_PADDING}px {less}px {less}px {FOLDER_PADDING}px"), f.line));
+                        give(px("scale", format!("{}", (square - 2.0 * FOLDER_PADDING) / (FOLDER - 2.0 * FOLDER_PADDING)), f.line));
+                        give(px("transform-origin", "0px 0px".into(), f.line));
+                    }
+                    "ScrollViewer" => {
+                        let left = FOLDER_PADDING + (f.width - FOLDER) / 2.0;
+                        give(px("margin", format!("{FOLDER_PADDING}px {FOLDER_PADDING}px {FOLDER_PADDING}px {left}px"), f.line));
+                    }
+                    _ => {
+                        give(px("width", format!("{}px", f.width), f.line));
+                        if name.is_empty() {
+                            give(px("height", format!("{square}px"), f.line));
+                        }
+                    }
+                }
+            }
+            ("StartMenuPinnedList", _) => {
+                // Windows counts the rows with its own tiles, and would leave one empty.
+                let (room, _, line) = self.room(62.0)?;
+                let list = self.nodes.iter().find(|(l, n)| &*n.name == "PinnedList" && self.ancestors(**l).any(|a| a == h)).map(|(l, _)| *l)?;
+                let count = self.nodes.iter().filter(|(i, n)| short_type(&n.ty) == "GridViewItem" && self.pinned(**i) == Some(list)).count();
+                let rows = count.div_ceil((room / TILE.0).floor().max(1.0) as usize).max(1);
+                give(px("max-height", format!("{}px", rows as f32 * TILE.1), line));
+            }
+            (n, _) if n.starts_with("RecommendedItemRoot") => {
+                let (room, lost, line) = self.room(54.0)?;
+                let cell = 256.0f32.min(((room - lost) / (room / 256.0).floor()).floor());
+                give(px("min-width", format!("{}px", cell - 20.0), line));
+                give(px("max-width", format!("{}px", cell - 20.0), line));
+            }
+            ("ContentBorder", _) if self.is_a(parent, "GridViewItem") => {
+                let (rows, columns, line) = self.pinned(h).and_then(|list| self.gap(list))?;
+                give(px("margin", format!("{}px {}px", rows / 2.0, columns / 2.0), line));
+            }
+            ("", "Grid") if self.name_of(parent) == "ContentPresenter" => {
+                let above = self.nodes.get(&parent)?.parent;
+                if self.name_of(above) != "DroppedFlickerWorkaroundWrapper" {
+                    return None;
+                }
+                let list = self.pinned(h)?;
+                let gap = self.gap(list);
+                let room = self.room(62.0);
+                let line = gap.map(|g| g.2).or(room.map(|r| r.2))?;
+                let width = room.map_or(TILE.0, |(room, lost, _)| TILE.0.min(((room - lost) / (room / TILE.0).floor()).floor()));
+                let (rows, columns, _) = gap.unwrap_or_default();
+                give(px("width", format!("{}px", (width - columns).max(1.0)), line));
+                give(px("height", format!("{}px", (TILE.1 - rows).max(1.0)), line));
+            }
+            _ => {}
+        }
+        Some(())
+    }
+
+    /// How the style wants the folders. None when it says nothing, and Windows' own sizes stay.
+    fn folders(&mut self, folder: Handle) -> Option<Folders> {
+        let gap = self.gap(folder);
+        let columns = self.said(folder, "grid-template-columns").and_then(|d| Some((map::columns(&d.value)?, d.line)));
+        let taken = self.room(FOLDERS_BESIDE);
+        let line = gap.map(|g| g.2).or(columns.map(|c| c.1)).or(taken.map(|t| t.2))?;
+        let room = match taken {
+            Some((room, lost, _)) => room - lost,
+            None => self.size_now(self.named("MainMenu")?)?.0 - FOLDERS_BESIDE,
+        };
+        let count = columns.map_or(FOLDER_COLUMNS, |c| c.0).clamp(1, 12);
+        let between = (count - 1) as f32;
+        let (rows, gap) = match gap {
+            Some((rows, gap, _)) => (rows, gap),
+            // As big as they are, as long as there is something left between them.
+            None if count > 1 => (FOLDER_GAP.0, ((room - FOLDER * count as f32) / between).floor().clamp(FOLDER_GAP.0, FOLDER_GAP.1)),
+            None => FOLDER_GAP,
+        };
+        let width = ((room - gap * between) / count as f32).floor().max(40.0);
+        Some(Folders { rows, gap, columns: count, width, line })
+    }
+
+    fn any_folder(&self) -> Option<Handle> {
+        self.nodes.iter().find(|(_, n)| short_type(&n.ty) == "CategoryControl").map(|(h, _)| *h)
+    }
+
+    /// The line that hides an element, if one does.
+    fn hidden(&mut self, h: Handle) -> Option<usize> {
+        [("display", "none"), ("visibility", "hidden")].into_iter().find_map(|(name, off)| self.said(h, name).filter(|d| d.value == off).map(|d| d.line))
+    }
+
+    /// What lays the folders out.
+    fn folder_list(&self) -> Option<Handle> {
+        let folder = self.any_folder()?;
+        self.ancestors(folder).find(|a| self.is_a(*a, "ItemsWrapGrid"))
+    }
+
+    fn is_a(&self, h: Handle, ty: &str) -> bool {
+        self.nodes.get(&h).is_some_and(|n| short_type(&n.ty) == ty)
+    }
+
+    fn pinned(&self, h: Handle) -> Option<Handle> {
+        self.ancestors(h).find(|a| self.name_of(*a) == "PinnedList")
+    }
+
+    /// How wide the menu is less `beside`, how much of that the padding around its content takes, and which line says so.
+    /// None when it takes nothing.
+    fn room(&mut self, beside: f32) -> Option<(f32, f32, usize)> {
+        let (menu, content) = (self.named("MainMenu")?, self.named("AllAppsGrid")?);
+        let (mut lost, mut line) = (0.0, 0);
+        for name in ["padding", "margin"] {
+            if let Some(d) = self.said(content, name)
+                && let Some([_, r, _, l]) = map::edges(&d.value)
+            {
+                (lost, line) = (lost + r + l, d.line);
+            }
+        }
+        (lost > 0.0).then_some((self.size_now(menu)?.0 - beside, lost, line))
+    }
+
+    /// The row has a height of its own, so it has to follow the padding of the strip.
+    fn fit_strip(&mut self) -> Option<()> {
+        let area = self.named(SEARCH_AREA)?;
+        let padding = self.said(area, "padding").and_then(|d| map::edges(&d.value));
+        let Some([t, _, b, _]) = padding else {
+            self.free_strip();
+            return None;
+        };
+        let button = self.named("SearchBoxToggleButton")?;
+        let field = self.said(button, "height").and_then(|d| d.value.trim_end_matches("px").parse().ok()).unwrap_or(32.0);
+        if self.strip_row.is_none() {
+            let grid: Grid = self.element(self.nodes.get(&area)?.parent)?;
+            let row = grid.RowDefinitions().ok()?.GetAt(0).ok()?;
+            let usual = row.Height().ok()?;
+            self.strip_row = Some((row, usual));
+        }
+        let height = GridLength { value: (t + field + b).max(0.0).into(), grid_unit_type: GridUnitType::Pixel };
+        self.strip_row.as_ref()?.0.SetHeight(height).ok()
+    }
+
+    fn free_strip(&mut self) {
+        if let Some((row, usual)) = self.strip_row.take() {
+            _ = row.SetHeight(usual);
+        }
+    }
+
     fn drop_search_area(&mut self) {
+        self.free_strip();
         let Some((panel, border)) = self.search_area.take() else { return };
         let mut at = 0;
         if let Ok(children) = panel.Children()
@@ -970,7 +1233,7 @@ impl State {
             parts.extend(own);
             // Symbols are letters of a special font, and turn into empty boxes in any other.
             if self.element::<TextBlock>(h).and_then(|t| t.Text().ok()).is_some_and(|t| is_symbol(&t.to_string())) {
-                parts.retain(|d| d.name != "font-family");
+                parts.retain(|d| !matches!(&*d.name, "font-family" | "line-height"));
             }
         } else {
             let button = self.ancestors(h).find(|a| self.nodes.get(a).is_some_and(|n| is_button(&n.ty)));
@@ -1007,7 +1270,14 @@ impl State {
                     if &*node.name == "AcrylicOverlay" {
                         usual.extend(self.no_strip().into_iter().flatten());
                     }
+                    if &*node.name == "HoverFlyoutBackground" {
+                        usual.extend(self.bar_line());
+                    }
                     parts.extend(own);
+                    // The preview of the windows has a background like the one of the bar, but not its size.
+                    if matches!(&*node.name, "BackgroundFill" | "BackgroundStroke") && self.ancestors(h).any(|a| self.name_of(a) == "HoverFlyoutBackground") {
+                        parts.retain(|d| d.name.starts_with("background") || matches!(&*d.name, "backdrop-filter" | "grain" | "opacity" | "transition"));
+                    }
                 }
             }
             parts.retain(|d| !map::is_inherited(&d.name));
@@ -1027,8 +1297,21 @@ impl State {
             _ = self.add_plate(h);
         }
         let mut decls = self.declarations(h);
+        if self.start_menu {
+            self.arrange(h, &mut decls);
+            if self.name_of(h) == SEARCH_AREA {
+                self.fit_strip();
+            }
+        }
         let grown = self.grown(h, &mut decls);
         self.resolve_lengths(h, &mut decls);
+        if decls.iter().any(|d| d.name == "line-height") {
+            let own = decls.iter().find(|d| d.name == "font-size").and_then(|d| d.value.trim_end_matches("px").parse().ok());
+            let font = own.or_else(|| Some(self.element::<TextBlock>(h)?.FontSize().ok()? as f32)).unwrap_or(14.0);
+            for d in decls.iter_mut().filter(|d| d.name == "line-height") {
+                d.value = units::line_height(&d.value, font);
+            }
+        }
         let Some(node) = self.nodes.get(&h) else { return };
         if decls.is_empty() && node.applied.is_empty() && grown.is_none() {
             return;
@@ -1238,8 +1521,15 @@ impl State {
             self.release_width(h);
         }
         let Some(index) = self.kind(h, name).map(|k| k.index) else { return };
+        // The icons of a folder are bound to its padding, and Windows can't say so: it reads as nothing, and nothing
+        // would come back.
+        let bound = name == "Margin" && self.name_of(h) == "ScrollViewer" && self.ancestors(h).nth(1).is_some_and(|a| self.is_a(a, "CategoryControl"));
         let set_back = |s: &mut Self| unsafe {
             match a.original {
+                _ if bound => match s.base.CreateInstance(&BSTR::from("Windows.UI.Xaml.Thickness"), &BSTR::from(format!("{FOLDER_PADDING}"))) {
+                    Ok(value) => s.base.SetProperty(h, value, index),
+                    Err(e) => e.code(),
+                },
                 Original::Object(old) => match s.diag.RegisterInstance(&old) {
                     Ok(old) => s.base.SetProperty(h, old, index),
                     Err(e) => e.code(),

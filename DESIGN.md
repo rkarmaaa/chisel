@@ -76,6 +76,9 @@ Draw them in `ui/icons.js` on a 24px grid, stroke 1.7, round ends, no fill. Show
 - Clicking a field's name opens its menu: the variables that fit in a submenu, then making, editing or detaching one,
   finding the value in the code and removing it. A field that is part of a value (one filter, one side, one color of a
   gradient) says how to read and write its part with `f.read` and `f.put`, so variables work there too.
+- The list on the left is a tree of two levels, never more (`kids` in the catalog): what is drawn inside something hangs from
+  it. Under its parent a name is short (“Icone”); elsewhere `fullName` says whose it is.
+  What the style hides stays listed, dimmed and with the crossed eye: it is the only way to bring it back.
 - `!important` is one pin for each line, at its right end, and only where the line has a value: never one for each field.
 - A curve is always shown by its own drawing (`curveIcon`), in the list as in the field.
 - Pointing at the drawing of the Start menu lights up what a click would choose, with its name. It goes by the places of

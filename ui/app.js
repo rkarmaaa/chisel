@@ -1,4 +1,4 @@
-import { appName, CATALOG, matches, short, STATES, withState } from './catalog.js';
+import { appName, CATALOG, KINDS_LIST, matches, short, STATES, withState } from './catalog.js';
 import { codeEditor } from './code.js';
 import { formatStyle } from './format.js';
 import { icon } from './icons.js';
@@ -237,13 +237,25 @@ function openView() {
   const v = view ?? {};
   view = null;
   const k = v.sel && (known().find((k) => k.sel === v.sel) ?? custom(v.sel, ''));
-  choose(k || CATALOG[0][1][0], k ? v.app : null, k ? v.state : null);
+  choose(k || CATALOG[0][1][0], k ? v.app : null, k ? v.state : null, !!k && v.vars);
   if (!k) return;
-  if (v.vars) showVariables(true);
   showCode(v.code);
   if (v.menu) $(v.menu).showPopover();
   scrollBack();
 }
+/** What the browser goes back and forward through: each element, and the variables. A state or a single app is no step of its own. */
+function visit() {
+  const here = { sel: kind.sel, app, state, vars: !$('vars').hidden };
+  const last = history.state;
+  const same = !last || (last.vars === here.vars && (here.vars || last.sel === here.sel));
+  history[same ? 'replaceState' : 'pushState'](here, '');
+}
+addEventListener('popstate', ({ state: to }) => {
+  if (!to || !kind) return;
+  const k = known().find((k) => k.sel === to.sel) ?? custom(to.sel, short(find(to.sel)[0]?.ty ?? ''));
+  choose(k, to.app, to.state, to.vars);
+});
+
 /** Again once the fields that depend on the element are there, which makes the page longer. */
 function scrollBack() {
   if (!scrolls) return;
@@ -302,9 +314,9 @@ const code = codeEditor($('css'), {
   onLeave: () => setTimeout(() => $('autoformat').checked && document.hasFocus() && !code.focused() && tidy(false), 250),
   know: {
     selectors() {
-      const all = new Map(known().filter((k) => !k.sel.includes(' ')).map((k) => [k.sel, k.name]));
+      const all = new Map(known().filter((k) => !k.sel.includes(' ')).map((k) => [k.sel, fullName(k)]));
       // A Start menu element is written after the word StartMenu, so its last part stands for it.
-      for (const k of known()) if (!all.has(k.sel.split(' ').at(-1))) all.set(k.sel.split(' ').at(-1), k.name);
+      for (const k of known()) if (!all.has(k.sel.split(' ').at(-1))) all.set(k.sel.split(' ').at(-1), fullName(k));
       for (const n of nodes) for (const name of [n.id && !/[^\w-]/.test(n.id) && `#${n.id}`, short(n.ty)]) if (name && !all.has(name)) all.set(name, '');
       // The ones people style first, then the rest of the tree.
       return [...all].map(([label, detail]) => ({ label, detail, boost: detail ? 60 : 0 }));
@@ -397,7 +409,7 @@ function findInCode(name) {
   const places = [[selector(), name], [selectorFor(null), name], [selector()], [selectorFor(null)]];
   const written = places.filter(([s, n]) => !n || values(text, s)[n] !== undefined || locate(text, s, n)?.[0] !== locate(text, s)?.[0]);
   const at = written.map(([s, n]) => locate(text, s, n)).find(Boolean);
-  if (!at) return toast(`“${kind.name}” non è ancora nel CSS: cambia un valore e comparirà.`);
+  if (!at) return toast(`“${fullName(kind)}” non è ancora nel CSS: cambia un valore e comparirà.`);
   showCode(true);
   code.select(...at);
 }
@@ -419,8 +431,34 @@ const find = (selector) => nodes.filter((n) => matches(selector, n.path));
 const visible = (list) => list.filter((n) => n.r?.[2] > 0);
 const highlight = (list) => send({ t: 'highlight', hs: visible(list).filter((n) => !n.start).map((n) => n.h) });
 
+/** Whether the style takes what this selector names off the screen. */
+const hides = (sel) => {
+  const own = values(text, sel);
+  return own.display === 'none' || own.visibility === 'hidden';
+};
+
+/** Hidden by the style, on its own or with something it is in. It stays listed, or nobody could bring it back. */
+function hiddenKinds() {
+  const off = known().filter((k) => hides(k.sel));
+  const key = off.map((k) => k.sel).join();
+  // Asked at every key typed, while the tree is large and seldom changes.
+  if (hiddenOnes.nodes !== nodes || hiddenOnes.key !== key) hiddenOnes = { nodes, key, all: findHidden(off) };
+  return hiddenOnes.all;
+}
+let hiddenOnes = {};
+function findHidden(off) {
+  const all = new Set(off);
+  if (!off.length) return all;
+  const gone = new Set(off.flatMap((k) => find(k.sel)).map((n) => n.path.at(-1)));
+  const inside = nodes.filter((n) => n.path.some((up) => gone.has(up)));
+  for (const k of known()) if (inside.some((n) => matches(k.sel, n.path))) all.add(k);
+  // What hangs from it can be gone from the tree altogether.
+  for (const k of [...all]) for (const kid of k.kids ?? []) all.add(kid);
+  return all;
+}
+
 function kindButton(k, count, label) {
-  const b = el('button', { className: 'kind', onclick: () => choose(k) }, icon(k.icon), label ?? el('span', { textContent: k.name }), el('small', { textContent: count > 1 ? count : '' }));
+  const b = el('button', { className: 'kind', onclick: () => choose(k) }, icon(k.icon), label ?? el('span', { textContent: k.name }), el('small', { textContent: count > 1 ? count : '' }), icon('hidden'));
   b.dataset.sel = k.sel;
   b.onpointerenter = () => {
     highlight(find(k.sel));
@@ -434,11 +472,18 @@ function kindButton(k, count, label) {
 }
 
 function drawKinds() {
+  const hidden = hiddenKinds();
   $('kinds').replaceChildren(
     ...CATALOG.flatMap(([group, list]) => {
-      const there = list.map((k) => [k, k.twins ? +!!find(k.sel).length : visible(find(k.sel)).length]).filter(([, n]) => n);
-      if (!there.length) return [];
-      return [el('h3', { textContent: group }), ...there.map(([k, n]) => kindButton(k, n))];
+      const count = (k) => (k.twins ? +!!find(k.sel).length : visible(find(k.sel)).length);
+      const there = list.flatMap((k) => {
+        const n = count(k);
+        const kids = (k.kids ?? []).map((kid) => [kid, count(kid)]).filter(([kid, n]) => n || kid.away || hidden.has(kid) || hidden.has(k)).map(([kid, n]) => kindButton(kid, n));
+        // What it hangs from can be away, such as a panel that is closed.
+        if (!n && !hidden.has(k)) return kids;
+        return [kindButton(k, n), ...(kids.length ? [el('div', { className: 'kids', role: 'group', ariaLabel: k.name }, ...kids)] : [])];
+      });
+      return there.length ? [el('h3', { textContent: group }), ...there] : [];
     }),
   );
   drawUnique();
@@ -450,9 +495,12 @@ function drawUnique() {
   if (!$('structure').open) return;
   const words = $('filter').value.trim().toLowerCase();
   const all = new Map();
-  for (const n of visible(nodes)) {
+  const off = new Map();
+  const isOff = (sel) => off.get(sel) ?? off.set(sel, hides(sel)).get(sel);
+  for (const n of nodes) {
     if (n.path.length === 1 && n.start) continue;
     const sel = (n.start ? 'StartMenu ' : '') + (n.id ? `#${n.id}` : short(n.ty));
+    if (!(n.r?.[2] > 0) && !isOff(sel)) continue;
     if (!`${n.ty} ${sel}`.toLowerCase().includes(words)) continue;
     const old = all.get(sel);
     old ? old.n++ : all.set(sel, { n: 1, ty: short(n.ty), id: n.id });
@@ -474,7 +522,9 @@ const custom = (sel, ty) => ({
   show: ty === 'TextBlock' ? ['text', 'move', 'look'] : ty === 'Image' ? ['image', 'icon', 'move', 'look'] : ['fill', 'glass', 'border', 'text', 'move', 'look'],
 });
 
-const known = () => CATALOG.flatMap(([, list]) => list);
+const known = () => KINDS_LIST;
+/** “Icone” alone could be of anything. */
+const fullName = (k) => (k.of && !k.name.includes(' ') ? `${k.of} · ${k.name}` : k.name);
 
 /** The shared kind for a picked element: the closest one around it. */
 function kindOf(h) {
@@ -501,7 +551,11 @@ function markKind(h) {
 const plain = (s) => s.replace(/\[.*?\]|:\w+(?!\()/g, '');
 function drawStyled() {
   const styled = rules(text).filter((r) => r.decls.length).map((r) => r.selector);
+  const hidden = new Set([...hiddenKinds()].map((k) => k.sel));
   for (const b of document.querySelectorAll('.kind[data-sel]')) {
+    const off = hidden.has(b.dataset.sel) || hides(b.dataset.sel);
+    b.classList.toggle('off', off);
+    b.title = off ? 'Nascosto' : '';
     b.classList.toggle('styled', styled.some((s) => s === b.dataset.sel || (b.dataset.sel.startsWith('TaskListButton') && plain(s) === b.dataset.sel) || plain(s) === b.dataset.sel));
     b.ariaCurrent = String($('vars').hidden && b.dataset.sel === kind?.sel);
   }
@@ -526,12 +580,12 @@ const selectorFor = (state) => withState(app ? kind.sel.replace('TaskListButton'
 const selector = () => selectorFor(state);
 const example = () => visible(find(kind?.sel ?? ''))[0] ?? find(kind?.sel ?? '')[0];
 
-function choose(k, only = null, when = null) {
+function choose(k, only = null, when = null, vars = false) {
   kind = k;
   app = only;
   state = when;
   touched = null;
-  showVariables(false);
+  showVariables(vars);
   props = [];
   $('look').scrollTop = 0;
   drawHead();
@@ -542,6 +596,7 @@ function choose(k, only = null, when = null) {
   $('preview').hidden = !inStart();
   if (inStart()) drawScene();
   askScene();
+  visit();
 }
 
 // ---- The Start menu, drawn here
@@ -627,7 +682,7 @@ function markScene() {
     if (main) {
       const e = box(main, main.r[1] < 24 ? 'hot low' : 'hot');
       if (main.r[0] > sceneFrame()[2] / 2) e.classList.add('end');
-      e.append(el('span', { textContent: pointed.k.name }));
+      e.append(el('span', { textContent: fullName(pointed.k) }));
       marks.push(e);
     }
   }
@@ -668,7 +723,8 @@ function drawHead() {
   $('name').textContent = kind.name;
   // Some are drawn twice, one for each state, and only one shows.
   const n = kind.twins ? 1 : visible(find(kind.sel)).length;
-  $('count').textContent = n === 1 ? '1 elemento' : `${n} elementi, stesso stile`;
+  const many = n === 1 ? '1 elemento' : n ? `${n} elementi, stesso stile` : hides(kind.sel) ? 'Nascosto' : 'Ora non è sullo schermo';
+  $('count').textContent = kind.of ? `${kind.of} · ${many.toLowerCase()}` : many;
   drawStates();
   $('only').hidden = !app;
   $('only').firstChild.textContent = `Stai modificando solo ${app}`;
@@ -721,6 +777,7 @@ const GROUPS = {
     { name: 'color', label: 'Colore', icon: 'drop', kind: 'color', from: ['Foreground'] },
     { name: 'font-family', label: 'Font', icon: 'font', kind: 'text', list: 'fonts', hint: 'Segoe UI Variable' },
     { name: 'font-size', label: 'Dimensione', icon: 'text', kind: 'range', units: ['px', 'em', '%'], of: 'text', rest: 12, from: ['FontSize'] },
+    { name: 'line-height', label: 'Interlinea', icon: 'leading', kind: 'range', units: ['', 'px', '%'], rest: () => textSize() * 1.33 },
     { name: 'font-weight', label: 'Peso', icon: 'weight', kind: 'range', step: 100, rest: 400 },
   ]],
   image: ['Immagine', [
@@ -744,6 +801,11 @@ const GROUPS = {
     { name: 'padding', label: 'Destra', icon: 'right', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 1, from: ['Padding'] },
     { name: 'padding', label: 'Sotto', icon: 'down', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 2, from: ['Padding'] },
     { name: 'padding', label: 'Sinistra', icon: 'left', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 3, from: ['Padding'] },
+  ]],
+  gap: ['Spazio', [
+    { name: 'grid-template-columns', label: 'Colonne', icon: 'grid', kind: 'columns', only: 'columns' },
+    { name: 'gap', label: 'Tra le colonne', icon: 'wide', kind: 'part', units: ['px', 'em', 'vw'], count: 2, at: 1, usual: 'gap' },
+    { name: 'gap', label: 'Tra le righe', icon: 'tall', kind: 'part', units: ['px', 'em', 'vh'], count: 2, at: 0, usual: 'gap', vertical: true },
   ]],
   place: ['Posizione', [
     { name: 'translate', label: 'Orizzontale', icon: 'right', kind: 'part', units: ['px', '%', 'vw'], of: 'own', count: 2, at: 0, min: -200 },
@@ -924,12 +986,19 @@ const measure = (value) => {
 };
 const sizeOf = (n) => n?.n ?? n?.r?.slice(2);
 
+/** The size of the text being styled, which its line height counts from. */
+function textSize() {
+  const own = measure(resolve(values(text, selector())['font-size'], variables(text)));
+  return (own?.unit === 'px' && own.n) || parseFloat(current(['FontSize'])) || 14;
+}
+
 /** How much one of a unit is worth, in pixels, degrees or plain numbers. */
 function worth(unit, f) {
   const path = example()?.path ?? [];
   const side = f.vertical ? 1 : 0;
   const view = sizeOf(path.find((n) => n.ty !== 'StartMenu' && n.r?.[2] > 0));
   if (/^[sld]?v[wh]$/.test(unit)) return (view?.[unit.endsWith('h') ? 1 : 0] || 100) / 100;
+  if (f.name === 'line-height' && unit !== 'px') return textSize() / (unit === '%' ? 100 : 1);
   if (unit === 'em' || unit === 'rem') return 14;
   if (unit === 's') return 1000;
   if (unit === 'turn') return 360;
@@ -1195,7 +1264,20 @@ const KINDS = {
         const n = parseFloat(current(f.from));
         // Most elements have no size of their own: show the one they are drawn at.
         // A border can have a width for each side: the first stands for all.
-        show(v?.split(' ')[0] ?? (Number.isFinite(n) ? n : (f.rest ?? (f.drawn && Math.round(sizeOf(example())?.[f.drawn - 2] ?? 0)) ?? 0)));
+        show(v?.split(' ')[0] ?? (Number.isFinite(n) ? n : ((typeof f.rest === 'function' ? f.rest() : f.rest) ?? (f.drawn && Math.round(sizeOf(example())?.[f.drawn - 2] ?? 0)) ?? 0)));
+        return v !== undefined;
+      },
+    };
+  },
+  // `repeat(4, 1fr)`: how many beside each other, all as wide.
+  columns(f, box, id) {
+    const count = (v) => v.match(/^repeat\(\s*(.+?)\s*,\s*1fr\s*\)$/)?.[1] ?? `${v.trim().split(/\s+/).length}`;
+    f.read = (own) => (own[f.name] === undefined ? undefined : count(own[f.name]));
+    f.put = (v) => change(f.name, `repeat(${v.startsWith('var(') ? v : Math.max(1, Math.round(parseFloat(v)))}, 1fr)`);
+    const show = number(box, { ...f, id, max: 12 }, f.put);
+    return {
+      sync(v) {
+        show(v === undefined ? kind[f.only] : count(v));
         return v !== undefined;
       },
     };
@@ -1207,7 +1289,9 @@ const KINDS = {
       const all = current(f.from)?.split(',') ?? [];
       return all.map((_, i) => `${all[[1, 2, 3, 0][i]]}px`).join(' ');
     };
-    const parts = (v) => (f.count === 2 ? [sides(v)[0] ?? '0px', sides(v)[1] ?? '0px'] : four(sides(v ?? windows()).join(' ')));
+    // One value of `gap` is for both ways; one of `translate` is for the first.
+    const two = (v) => (f.usual && v.length === 1 ? [v[0], v[0]] : [v[0] ?? '0px', v[1] ?? '0px']);
+    const parts = (v) => (f.count === 2 ? two(sides(v ?? (f.usual && kind[f.usual]))) : four(sides(v ?? windows()).join(' ')));
     f.read = (own) => (own[f.name] === undefined ? undefined : parts(own[f.name])[f.at]);
     f.put = (v) => {
       // The other sides stay as they are written, variables included.
@@ -1633,7 +1717,11 @@ function showVariables(on) {
   if (on) document.querySelectorAll('.kind[data-sel]').forEach((b) => (b.ariaCurrent = 'false'));
   drawVariables();
 }
-$('vars-open').onclick = () => showVariables(true);
+function openVariables() {
+  showVariables(true);
+  visit();
+}
+$('vars-open').onclick = openVariables;
 
 function freeName(type) {
   const all = variables(text);
@@ -1791,7 +1879,7 @@ function once(act) {
 
 /** A name that says what the variable is for: `--sfocatura`, `--margine-sopra`. */
 function nameFor(f) {
-  const group = { margin: 'margine-', padding: 'padding-', translate: 'posizione-', background: 'sfondo-' }[f.name] ?? '';
+  const group = { margin: 'margine-', padding: 'padding-', gap: 'spazio-', translate: 'posizione-', background: 'sfondo-' }[f.name] ?? '';
   const base = `--${group}${f.label}`.toLowerCase().normalize('NFD').replace(/[^\w-]+/g, '');
   const all = variables(text);
   for (let n = 1; ; n++) {
@@ -1917,13 +2005,13 @@ function variableList({ f, now, all, raw, use }) {
   if (!rows.length) list.append(el('p', { textContent: 'Nessuna adatta a questo campo' }));
   out.push(list, el('div', { role: 'group' }, menuItem('gear', 'Variabili globali', () => {
     $('var-menu').hidePopover();
-    showVariables(true);
+    openVariables();
   })));
   return out;
 }
 
 function editVariable(name) {
-  showVariables(true);
+  openVariables();
   const row = $('var-list').querySelector(`[data-name="${CSS.escape(name)}"]`);
   row?.scrollIntoView({ block: 'center' });
   // After the menu has given the focus back.
@@ -1984,7 +2072,7 @@ $('chips').onpointerdown = (e) => e.preventDefault();
 function extract() {
   const { from, to } = code.selection();
   const value = text.slice(from, to).replace(/;$/, '').trim();
-  if (!value) return showVariables(true);
+  if (!value) return openVariables();
   if (/[{}:;]/.test(value)) return toast('Seleziona solo un valore, per esempio #3B6CF0');
   const at = text.indexOf(value, from);
   const name = freeName(typeOf(value));

@@ -111,7 +111,7 @@ pub fn is_box(name: &str) -> bool {
 
 /// What text takes from the elements around it, as in CSS.
 pub fn is_inherited(name: &str) -> bool {
-    matches!(name, "color" | "font-family" | "font-size" | "font-weight" | "font-style" | "letter-spacing" | "text-align")
+    matches!(name, "color" | "font-family" | "font-size" | "line-height" | "font-weight" | "font-style" | "letter-spacing" | "text-align")
 }
 
 const BITMAP: &str = "Windows.UI.Xaml.Media.Imaging.BitmapImage";
@@ -183,6 +183,12 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
                 "color" => set("Foreground", solid(parse_color(v)?)),
                 "font-family" => set("FontFamily", text(v.replace(['"', '\''], ""))),
                 "font-size" => set("FontSize", text(num(length(v)?))),
+                "line-height" => {
+                    let normal = v == "normal";
+                    set("LineHeight", text(if normal { "0".into() } else { num(length(v)?) }));
+                    // Otherwise Windows only takes it as the least a line can be.
+                    set("LineStackingStrategy", text(if normal { "MaxHeight" } else { "BlockLineHeight" }.into()));
+                }
                 "font-weight" => set("FontWeight", text(weight(v)?.into())),
                 "font-style" => set("FontStyle", text(capital(v))),
                 "letter-spacing" => {
@@ -205,6 +211,10 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
                 }
                 "margin" | "padding" => set(&capital(&d.name), text(sides(v)?)),
                 "gap" => set("Spacing", text(num(length(v)?))),
+                "grid-template-columns" => {
+                    let n = columns(v).ok_or_else(|| format!("“{v}”: scrivi quante colonne, come repeat(4, 1fr)"))?;
+                    set("MaximumRowsOrColumns", text(n.to_string()));
+                }
                 "opacity" => set("Opacity", text(num(ratio(v)?.clamp(0.0, 1.0)))),
                 "visibility" => set("Visibility", text(if v == "hidden" { "Collapsed" } else { "Visible" }.into())),
                 "display" => set("Visibility", text(if v == "none" { "Collapsed" } else { "Visible" }.into())),
@@ -431,6 +441,23 @@ fn four(v: &str) -> Result<[f32; 4], String> {
     }
 }
 
+/// How many columns, all as wide as each other: `repeat(4, 1fr)` or `1fr 1fr`.
+pub fn columns(v: &str) -> Option<usize> {
+    let n = match v.trim().strip_prefix("repeat(").and_then(|v| v.strip_suffix(')')) {
+        Some(inside) => {
+            let (n, each) = inside.split_once(',')?;
+            (each.trim() == "1fr").then(|| n.trim().parse().ok())??
+        }
+        None => v.split_whitespace().all(|w| w == "1fr").then(|| v.split_whitespace().count())?,
+    };
+    (n > 0).then_some(n)
+}
+
+/// The sides of a `margin` or `padding` in pixels: top, right, bottom, left.
+pub fn edges(v: &str) -> Option<[f32; 4]> {
+    four(v).ok()
+}
+
 /// CSS goes top, right, bottom, left; XAML goes left, top, right, bottom.
 fn sides(v: &str) -> Result<String, String> {
     let [t, r, b, l] = four(v)?;
@@ -653,6 +680,20 @@ mod tests {
         let names: Vec<_> = p.iter().map(|p| &*p.name).collect();
         assert_eq!(names, ["Width", "Height", "Fill", "Stroke", "StrokeThickness"]);
         assert_eq!(p[4].value, Value::Text { ty: None, text: "2.75".into() });
+    }
+
+    #[test]
+    fn equal_columns() {
+        assert_eq!(["repeat(4, 1fr)", "repeat(3,1fr)", "1fr 1fr"].map(columns), [Some(4), Some(3), Some(2)]);
+        assert_eq!(["", "none", "repeat(0, 1fr)", "repeat(2, 80px)", "1fr 2fr", "4"].map(columns), [None; 6]);
+    }
+
+    #[test]
+    fn line_heights() {
+        let of = |v: &str| one(&format!("line-height: {v}"), "TextBlock").0.into_iter().map(|p| (p.name, p.value)).collect::<Vec<_>>();
+        let text = |s: &str| Value::Text { ty: None, text: s.into() };
+        assert_eq!(of("18px"), [("LineHeight".into(), text("18")), ("LineStackingStrategy".into(), text("BlockLineHeight"))]);
+        assert_eq!(of("normal")[0].1, text("0"));
     }
 
     #[test]

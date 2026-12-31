@@ -43,6 +43,21 @@ StartMenu #SearchIconOn, StartMenu #SearchIconOff { icon: symbol(spark, AccentCo
 With no background at all (`background: none`) the strip goes away: `#AcrylicOverlay` then stops lightening what is below it,
 unless it has a background of its own.
 
+Windows spreads the room in the menu over many elements, so Chisel understands these in its own way:
+
+```css
+StartMenu #SearchArea { padding: 16px 32px; }       /* around the search box; the strip follows */
+StartMenu #AllAppsGrid { padding: 0px 24px; }       /* around everything below it, with as many apps in a row */
+StartMenu #PinnedList { gap: 6px 8px; }             /* between pinned apps: rows, then columns */
+StartMenu CategoryControl {                         /* the folders, always as wide as the menu */
+  gap: 12px 27px;
+  grid-template-columns: repeat(4, 1fr);
+}
+```
+
+The preview of an app's windows, `#HoverFlyoutBackground`, takes the background of the bar (`#BackgroundFill`) and, as its
+border, the line above it (`#BackgroundStroke`). A `border-color` of its own wins.
+
 Chisel connects to the Start menu only if the style mentions it.
 
 ## Values
@@ -64,7 +79,7 @@ the states of the same element, unless those are `!important` too.
 
 - **Background:** `background` (color, `linear-gradient()`, `url()`), `backdrop-filter` (`blur()`, `saturate()`), `grain` from 0 to 1
 - **Border:** `border`, `border-color`, `border-width`, `border-radius`
-- **Text:** `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `letter-spacing`, `text-align`
+- **Text:** `color`, `font-family`, `font-size`, `line-height` (`1.4`, `20px`, `normal`), `font-weight`, `font-style`, `letter-spacing`, `text-align`
 - **Size and space:** `width`, `height`, `min-*`, `max-*`, `margin`, `padding`, `gap`
 - **Look:** `opacity`, `display`, `visibility`, `scale`, `translate`, `rotate`, `transform-origin`
 - **Transition:** `transition`, see below

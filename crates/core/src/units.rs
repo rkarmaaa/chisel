@@ -75,6 +75,15 @@ pub fn to_pixels(name: &str, value: &str, sizes: &Sizes) -> String {
     value.split_whitespace().enumerate().map(one).collect::<Vec<_>>().join(" ")
 }
 
+/// `1.4`, `140%` and `1.4em` are all relative to the text itself, whose size is `font`.
+pub fn line_height(value: &str, font: f32) -> String {
+    match split(value.trim()) {
+        Some((n, "" | "em")) => format!("{}px", (n * font * 100.0).round() / 100.0),
+        Some((n, "%")) => format!("{}px", (n * font).round() / 100.0),
+        _ => value.into(),
+    }
+}
+
 /// XAML wants this one as a part of the element, so here pixels become percentages.
 fn origin(value: &str, own: (f32, f32)) -> String {
     let words: Vec<_> = value.split_whitespace().collect();
@@ -106,6 +115,7 @@ mod tests {
         assert_eq!(px("opacity", "50%"), "50%");
         assert_eq!(px("transform-origin", "10px 5px"), "25% 25%");
         assert_eq!(px("transform-origin", "top 10px"), "top 25%");
+        assert_eq!(["1.5", "150%", "1.5em", "18px", "normal"].map(|v| line_height(v, 12.0)), ["18px", "18px", "18px", "18px", "normal"]);
         assert!(needs_sizes("transform-origin", "0 4px") && !needs_sizes("transform-origin", "left 20%"));
         assert!(needs_sizes("width", "80%") && needs_sizes("margin", "0 2vw"));
         assert!(!needs_sizes("width", "2em") && !needs_sizes("opacity", "50%") && !needs_sizes("font-size", "120%"));

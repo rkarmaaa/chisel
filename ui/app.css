@@ -73,6 +73,15 @@ kbd { padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; font: 1
 .kind span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kind svg { color: var(--faint); }
 .kind[aria-current=true] svg { color: var(--accent); }
+/* What is inside something hangs from it, one level only. */
+.kids { position: relative; margin-left: 15px; padding-left: 11px; }
+.kids::before { content: ""; position: absolute; inset: -3px auto 18px 0; border-left: 1px solid var(--thumb); }
+.kids .kind { position: relative; padding-left: 6px; }
+.kids .kind::before { content: ""; position: absolute; left: -11px; top: 5px; width: 9px; height: 8px; border: solid var(--thumb); border-width: 0 0 1px 1px; border-radius: 0 0 0 5px; }
+/* Hidden by the style: still here, to bring it back. */
+.kind > svg:last-child { display: none; width: 14px; height: 14px; }
+.kind.off > svg:last-child { display: block; }
+.kind.off:not([aria-current=true]) > span { opacity: .55; }
 .kind small { font: 11px var(--mono); color: var(--faint); }
 .kind.styled small::before { content: "● "; color: var(--accent); }
 .kind[aria-current=true] { background: var(--raise); color: var(--text); font-weight: 600; }
@@ -186,7 +195,8 @@ span.unit:has(> span:empty) { padding-left: 0; }
 button.unit { padding-right: 3px; }
 button.unit:hover:enabled { background: none; color: var(--accent); }
 .unit svg.i { width: 12px; height: 12px; }
-.in .hex:not([type=color]) { min-width: 88px; text-transform: uppercase; }
+/* Room for the two digits of the opacity too, so that changing it moves nothing. */
+.in .hex:not([type=color]) { box-sizing: border-box; width: calc(9ch + 18px); min-width: 0; field-sizing: fixed; text-transform: uppercase; }
 .hex.wrong { color: var(--bad) !important; }
 .square { position: relative; width: 16px; height: 16px; flex: none; margin-left: 3px; border-radius: 3px; overflow: hidden; box-shadow: inset 0 0 0 1px light-dark(#0002, #fff3); background: linear-gradient(var(--now), var(--now)), repeating-conic-gradient(#999 0 25%, #ddd 0 50%) 0 0 / 8px 8px; }
 .in .alpha { margin-left: 6px; }
