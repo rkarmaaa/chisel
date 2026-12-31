@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "chisel"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chisel-core",
  "serde_json",
@@ -13,21 +13,21 @@ dependencies = [
 
 [[package]]
 name = "chisel-bindgen"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "windows-bindgen",
 ]
 
 [[package]]
 name = "chisel-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "windows-core",
 ]
 
 [[package]]
 name = "chisel-tap"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "chisel-core",
  "serde_json",
