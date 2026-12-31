@@ -1,22 +1,23 @@
-Chisel now updates itself, styles more of the Start menu, and lets you use variables almost everywhere.
+Chisel now shapes the spaces of the Start menu, and its editor is easier to find your way in.
 
 ## New
 
-- **Start menu:** change the search icon, with ready-made ones or your own file, and the strip behind the search box. The preview is faithful to the real menu, and shows what you are about to choose as you point at it
-- **Variables** in nearly every field, from a new menu that opens on the field's name
-- **Box diagram** with size, margins, border and padding, which you can shrink or hide
-- **Transitions** with curves such as elastic and spring, or your own `cubic-bezier()`
-- **`transform-origin`**, and a pin on each line that makes it `!important`
-- **Automatic updates**, which you can turn off in the settings
+- **Folders in the Start menu** fill its width like a grid: choose how many columns, and the gaps between them
+- **Spaces in the Start menu:** padding around the search box and around all the content, and gaps between pinned apps
+- **A tree on the left of the editor** shows what is inside what. Hidden elements stay listed, so you can bring them back
+- **Back and forward** in the browser return to what you had open
+- **`line-height`**, in the editor and in the CSS
 
 ## Fixed
 
-- An icon that changes size under the pointer grows around its middle instead of jumping
-- Changing one margin or one effect no longer replaces the variables in the others
+- The preview of an app's windows is no longer transparent: it takes the background and the line of the taskbar
+- Hiding the folders of the Start menu hides their heading too
+- Changing the opacity of a color no longer moves the fields beside it
+- The editor answers about twice as fast while you type
 
 ## Install
 
-1. Download **Chisel-0.2.0-setup.exe** below and open it. It installs for your user only and needs no administrator. If you have 0.1.0, install over it: your style and themes stay.
+1. Download **Chisel-0.3.0-setup.exe** below and open it. It installs for your user only and needs no administrator. If you have an older version, install over it: your style and themes stay. Version 0.2.0 can also update itself.
 2. Windows may say it doesn't recognize the app, because the installer isn't signed. Choose **More info**, then **Run anyway**.
 3. The editor opens in your browser. Click something on the left and change it.
 
