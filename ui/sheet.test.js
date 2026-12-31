@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { indentOf, lineOf, reindent, set, setIndent, values } from './sheet.js';
+import { accents, indentOf, lineOf, locate, reindent, resolve, set, setIndent, timing, useTiming, values } from './sheet.js';
 
 test('adds a rule, then a second declaration, then removes both', () => {
   let t = set('', '#A>B', 'width', '3px');
@@ -60,4 +60,37 @@ test('indentation can be changed, except inside comments', () => {
   setIndent('\t');
   assert.equal(set('', '#A', 'width', '3px'), '#A {\n\twidth: 3px;\n}\n');
   setIndent('  ');
+});
+
+test('the accent color of Windows is a value like any other', () => {
+  Object.assign(accents, { AccentColor: '#D0000C', AccentColorDark1: '#A00000' });
+  assert.equal(resolve('var(--a)', { '--a': 'AccentColor' }), '#D0000C');
+  assert.equal(resolve('1px solid accentcolordark1', {}), '1px solid #A00000');
+  assert.equal(resolve('var(--AccentColor)', { '--AccentColor': 'red' }), 'red');
+  assert.equal(resolve(undefined, {}), undefined);
+});
+
+test('values are found where they are written', () => {
+  const t = '/* A { b: c } */\n#A:hover , B {\n  border: 1px solid red;\n  width:  3px ;\n}\nB { }';
+  const at = (...a) => locate(t, ...a) && t.slice(...locate(t, ...a));
+  assert.equal(at('#A:hover, B', 'width'), '3px');
+  assert.equal(at('#A:hover, B', 'border-color'), '1px solid red');
+  assert.equal(at('#A:hover, B', 'opacity'), '#A:hover , B');
+  assert.equal(at('B'), 'B');
+  assert.equal(at('C', 'width'), null);
+});
+
+test('times and curves are told apart, and take their place in a transition', () => {
+  assert.deepEqual(['150ms', '.2s', 'ease-in', 'background 150ms ease', 'opacity 1s, scale 2s', '10px', 'Segoe UI', 'none', undefined].map(timing),
+    ['time', 'time', 'curve', 'transition', 'transition', null, null, null, null]);
+  const all = { '--t': '150ms', '--c': 'ease-in', '--w': 'opacity 1s', '--perché': '3s' };
+  assert.equal(useTiming('background 90ms', '--t', all), 'background var(--t)');
+  assert.equal(useTiming('scale 90ms linear', '--c', all), 'scale 90ms var(--c)');
+  assert.equal(useTiming(undefined, '--t', all), 'var(--t)');
+  assert.equal(useTiming('none', '--c', all), '150ms var(--c)');
+  assert.equal(useTiming('scale var(--t)', '--perché', all), 'scale var(--perché)');
+  assert.equal(useTiming('var(--w)', '--t', all), 'opacity var(--t)');
+  assert.equal(useTiming('scale 1s', '--w', all), 'var(--w)');
+  assert.equal(useTiming('opacity 1s, scale 2s', '--t', all), 'opacity var(--t), scale var(--t)');
+  assert.equal(resolve('var(--perché)', all), '3s');
 });

@@ -10,6 +10,7 @@ mod bindings;
 mod engine;
 mod paint;
 mod picker;
+mod scene;
 mod server;
 mod ui;
 

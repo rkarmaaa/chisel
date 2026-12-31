@@ -1,7 +1,7 @@
 //! The element tree and the style engine. Everything here runs on the taskbar's thread.
 
 use crate::bindings::*;
-use crate::{E_FAIL, S_OK, Shared, guard, paint, server, ui};
+use crate::{E_FAIL, S_OK, Shared, guard, paint, scene, server, ui};
 use crate::picker::Picker;
 use chisel_core::css::{self, Decl, Sheet, short_type};
 use chisel_core::map::{self, Prop, Value};
@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::mem::ManuallyDrop;
 use std::rc::Rc;
+use windows_time::TimeSpan;
 use windows_core::{BSTR, EventRevoker, HRESULT, IInspectable, Interface, implement};
 
 type Handle = InstanceHandle;
@@ -133,6 +134,39 @@ struct Applied {
     original: Original,
 }
 
+fn span(ms: f32) -> TimeSpan {
+    // In tenths of a microsecond.
+    TimeSpan { duration: (ms * 10_000.0) as i64 }
+}
+
+/// Plays the way to values that are already set, so whatever happens to the animation the
+/// element ends up right.
+fn play(target: &DependencyObject, changes: &[(&str, f64, f64)], motion: map::Motion) -> windows_core::Result<()> {
+    let time = span(motion.ms);
+    let story = Storyboard::new()?;
+    for &(name, from, to) in changes.iter().filter(|(_, from, to)| from != to) {
+        let a = DoubleAnimation::new()?;
+        a.SetFrom(Some(from))?;
+        a.SetTo(Some(to))?;
+        let line: Timeline = a.cast()?;
+        line.SetDuration(Duration { time_span: time, r#type: DurationType::TimeSpan })?;
+        line.SetFillBehavior(FillBehavior::Stop)?;
+        if motion.ease != map::Ease::Linear {
+            let curve = CubicEase::new()?;
+            curve.cast::<EasingFunctionBase>()?.SetEasingMode(match motion.ease {
+                map::Ease::In => EasingMode::EaseIn,
+                map::Ease::InOut => EasingMode::EaseInOut,
+                _ => EasingMode::EaseOut,
+            })?;
+            a.SetEasingFunction(&curve.cast::<EasingFunctionBase>()?)?;
+        }
+        Storyboard::SetTarget(&line, target)?;
+        Storyboard::SetTargetProperty(&line, name)?;
+        story.Children()?.Append(&line)?;
+    }
+    story.Begin()
+}
+
 /// What a property held before Chisel touched it.
 enum Original {
     /// Nothing was set on the element itself, so clearing brings the old value back.
@@ -141,6 +175,7 @@ enum Original {
     /// A plain value, as its type and text.
     Text(String, String),
     Null,
+    Fade(Option<BrushTransition>),
     Transform(Option<Transform>, Point),
 }
 
@@ -345,6 +380,19 @@ impl State {
         r
     }
 
+    pub fn children(&self, h: Handle) -> &[Handle] {
+        self.nodes.get(&h).map_or(&[], |n| &n.children)
+    }
+
+    pub fn type_of(&self, h: Handle) -> &str {
+        self.nodes.get(&h).map_or("", |n| short_type(&n.ty))
+    }
+
+    /// The value Chisel gave to a property.
+    pub fn applied(&self, h: Handle, name: &str) -> Option<&Value> {
+        Some(&self.nodes.get(&h)?.applied.get(name)?.value)
+    }
+
     /// Position and size relative to the root of the element's window, in XAML units.
     pub fn bounds(&self, h: Handle) -> Option<Rect> {
         let e: FrameworkElement = self.element(h)?;
@@ -416,6 +464,17 @@ impl State {
                     let props = self.properties(h);
                     server::emit(json!({ "t": "props", "h": h.to_string(), "props": props }));
                 }
+            }
+            "scene" => {
+                let mut all = vec![];
+                for h in self.roots() {
+                    // Without a frame to draw, XAML puts off placing what has changed.
+                    if let Some(e) = self.element::<UIElement>(h) {
+                        _ = e.UpdateLayout();
+                    }
+                    scene::describe(self, h, &mut all);
+                }
+                server::emit(json!({ "t": "scene", "roots": all }));
             }
             "pick" => self.pick(m["on"].as_bool().unwrap_or(false)),
             "highlight" => {
@@ -732,7 +791,7 @@ impl State {
         } else {
             let button = self.ancestors(h).find(|a| self.nodes.get(a).is_some_and(|n| is_button(&n.ty)));
             let surface = button.and_then(|b| self.surface(b, 4));
-            let boxes = |h: Handle| of(h).into_iter().filter(|d| map::is_box(&d.name));
+            let boxes = |h: Handle| of(h).into_iter().filter(|d| map::is_box(&d.name) || d.name == "transition");
             match (button, surface) {
                 _ if is_button(&node.ty) && self.surface(h, 4).is_some() => {
                     parts.extend(own.into_iter().filter(|d| !map::is_box(&d.name)));
@@ -748,7 +807,7 @@ impl State {
                     if plate && now.is_some_and(|d| matches!(&*d.value, "none" | "transparent") || Some(d) != background(States::None)) {
                         hidden = Some(Decl { name: "opacity".into(), value: "0".into(), line: now.map_or(0, |d| d.line) });
                     }
-                    parts.extend(boxes(b).chain(own).filter(|d| !plate || !map::is_box(&d.name) || d.name == "border-radius"));
+                    parts.extend(boxes(b).chain(own).filter(|d| !plate || !(map::is_box(&d.name) || d.name == "transition") || d.name == "border-radius"));
                 }
                 (Some(b), Some(s)) if self.plate(s) == Some(h) => parts.extend(boxes(b).chain(boxes(s)).chain(own)),
                 _ => parts.extend(own),
@@ -840,7 +899,14 @@ impl State {
         let node = self.nodes.get(&h).ok_or("L'elemento non c'è più")?;
         let ty = short_type(&node.ty).to_string();
         let first = !node.applied.contains_key(&p.name);
-        let original = if p.name.starts_with('@') {
+        let original = if let Value::Fade(motion) = p.value {
+            // The one for the opacity is only remembered.
+            if p.name == map::FADE_BACKGROUND {
+                self.fade_background(h, motion.ms).map_err(|e| format!("{ty} non accetta questa transizione: {}", e.message()))?
+            } else {
+                Original::Unset
+            }
+        } else if p.name.starts_with('@') {
             self.transform(h, &p.value).map_err(|e| format!("{ty} non può essere trasformato: {}", e.message()))?
         } else {
             let kind = self.kind(h, &p.name).ok_or_else(|| format!("{ty} non ha la proprietà {}", p.name))?;
@@ -854,7 +920,9 @@ impl State {
                 }
                 _ => return Err(bad(E_FAIL.into())),
             };
-            unsafe { self.base.SetProperty(h, value, kind.index) }.ok().map_err(bad)?;
+            let set = |s: &mut Self| unsafe { s.base.SetProperty(h, value, kind.index) };
+            let result = if p.name == "Opacity" { self.fade_opacity(h, set) } else { set(self) };
+            result.ok().map_err(bad)?;
             original
         };
         if let Some(n) = self.nodes.get_mut(&h) {
@@ -889,7 +957,9 @@ impl State {
     fn restore(&mut self, h: Handle, name: &str) {
         let Some(a) = self.nodes.get_mut(&h).and_then(|n| n.applied.remove(name)) else { return };
         if name.starts_with('@') {
-            if let (Original::Transform(old, origin), Some(e)) = (a.original, self.element::<UIElement>(h)) {
+            if let Original::Fade(old) = a.original {
+                _ = self.set_background_transition(h, old.as_ref());
+            } else if let (Original::Transform(old, origin), Some(e)) = (a.original, self.element::<UIElement>(h)) {
                 _ = e.SetRenderTransform(old.as_ref());
                 _ = e.SetRenderTransformOrigin(origin);
             }
@@ -899,20 +969,21 @@ impl State {
             self.release_width(h);
         }
         let Some(index) = self.kind(h, name).map(|k| k.index) else { return };
-        let hr = unsafe {
+        let set_back = |s: &mut Self| unsafe {
             match a.original {
-                Original::Object(old) => match self.diag.RegisterInstance(&old) {
-                    Ok(old) => self.base.SetProperty(h, old, index),
+                Original::Object(old) => match s.diag.RegisterInstance(&old) {
+                    Ok(old) => s.base.SetProperty(h, old, index),
                     Err(e) => e.code(),
                 },
-                Original::Text(ty, value) => match self.base.CreateInstance(&BSTR::from(&*ty), &BSTR::from(value)) {
-                    Ok(value) => self.base.SetProperty(h, value, index),
+                Original::Text(ty, value) => match s.base.CreateInstance(&BSTR::from(&*ty), &BSTR::from(value)) {
+                    Ok(value) => s.base.SetProperty(h, value, index),
                     Err(e) => e.code(),
                 },
-                Original::Null => self.base.SetProperty(h, 0, index),
-                _ => self.base.ClearProperty(h, index),
+                Original::Null => s.base.SetProperty(h, 0, index),
+                _ => s.base.ClearProperty(h, index),
             }
         };
+        let hr = if name == "Opacity" { self.fade_opacity(h, set_back) } else { set_back(self) };
         if name == "Visibility" {
             ui::wake_later();
         }
@@ -949,6 +1020,10 @@ impl State {
         let Value::Transform(t) = value else { return Err(E_FAIL.into()) };
         let e: UIElement = self.element(h).ok_or(E_FAIL)?;
         let original = Original::Transform(e.RenderTransform().ok(), e.RenderTransformOrigin()?);
+        // On an element that has ours already, this is a change to show.
+        let before = self.nodes.get(&h).filter(|n| t.motion.ms > 0.0 && n.applied.contains_key(map::TRANSFORM));
+        let before = before.and_then(|_| e.RenderTransform().ok()?.cast::<CompositeTransform>().ok());
+        let before = before.map(|b| Ok::<_, windows_core::Error>([b.ScaleX()?, b.ScaleY()?, b.TranslateX()?, b.TranslateY()?, b.Rotation()?])).transpose()?;
         let new = CompositeTransform::new()?;
         new.SetScaleX(t.scale.0.into())?;
         new.SetScaleY(t.scale.1.into())?;
@@ -958,7 +1033,50 @@ impl State {
         // Around the middle, like CSS.
         e.SetRenderTransformOrigin(Point { x: 0.5, y: 0.5 })?;
         e.SetRenderTransform(&new)?;
+        if let Some(before) = before {
+            let after = [t.scale.0, t.scale.1, t.translate.0, t.translate.1, t.rotate].map(f64::from);
+            let names = ["ScaleX", "ScaleY", "TranslateX", "TranslateY", "Rotation"];
+            let changes: [_; 5] = std::array::from_fn(|i| (names[i], before[i], after[i]));
+            play(&new.cast()?, &changes, t.motion)?;
+        }
         Ok(original)
+    }
+
+    /// Lets XAML itself change a background little by little, at its own even pace. Elements
+    /// without this kind of transition change at once.
+    fn fade_background(&self, h: Handle, ms: f32) -> windows_core::Result<Original> {
+        let new = BrushTransition::new()?;
+        new.SetDuration(span(ms))?;
+        let border = self.element::<IBorder2>(h).map(|e| e.BackgroundTransition());
+        let old = border.or_else(|| self.element::<IPanel2>(h).map(|e| e.BackgroundTransition()));
+        self.set_background_transition(h, Some(&new))?;
+        Ok(Original::Fade(old.and_then(|t| t.ok())))
+    }
+
+    fn set_background_transition(&self, h: Handle, t: Option<&BrushTransition>) -> windows_core::Result<()> {
+        match self.element::<IBorder2>(h) {
+            Some(e) => e.SetBackgroundTransition(t),
+            None => self.element::<IPanel2>(h).map_or(Ok(()), |e| e.SetBackgroundTransition(t)),
+        }
+    }
+
+    /// Changes something, then shows the opacity going from where it was to where it is. XAML has
+    /// a transition for this too, but the taskbar gives it a pace of its own.
+    fn fade_opacity<T>(&mut self, h: Handle, change: impl FnOnce(&mut Self) -> T) -> T {
+        let motion = match self.nodes.get(&h).and_then(|n| n.applied.get(map::FADE_OPACITY)) {
+            Some(Applied { value: Value::Fade(m), .. }) => Some(*m),
+            _ => None,
+        };
+        let before = motion.and_then(|m| {
+            let e: UIElement = self.element(h)?;
+            let from = e.Opacity().ok()?;
+            Some((e, from, m))
+        });
+        let done = change(self);
+        if let Some((e, from, m)) = before {
+            _ = e.Opacity().and_then(|to| play(&e.cast()?, &[("Opacity", from, to)], m));
+        }
+        done
     }
 
     /// Looks a property up once per element type; reading the whole list is slow.

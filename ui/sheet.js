@@ -134,10 +134,57 @@ export function removeVariable(text, name) {
 
 export const renameVariable = (text, name, next) => text.replace(new RegExp(`${name}(?![\\w-])`, 'g'), next);
 
-/** Puts the variables' values in place of `var(…)`. */
+/** Windows' accent colors by name, as Chisel reports them: { AccentColor: '#0078D4', … } */
+export const accents = {};
+const withAccents = (value) => value?.replace(/(?<![\w-])accentcolor(?:light[1-3]|dark[1-3])?(?![\w-])/gi, (m) => {
+  const name = Object.keys(accents).find((n) => n.toLowerCase() === m.toLowerCase());
+  return accents[name] ?? m;
+});
+
+/** Puts the variables' values in place of `var(…)`, and Windows' colors in place of their names. */
 export function resolve(value, all, depth = 0) {
-  if (!value?.includes('var(') || depth > 8) return value;
-  return resolve(value.replace(/var\(\s*(--[\w-]+)\s*(?:,([^()]*))?\)/g, (m, name, other) => all[name] ?? other?.trim() ?? ''), all, depth + 1);
+  if (!value?.includes('var(') || depth > 8) return withAccents(value);
+  return resolve(value.replace(/var\(\s*(--[^\s,()]+)\s*(?:,([^()]*))?\)/g, (m, name, other) => all[name] ?? other?.trim() ?? ''), all, depth + 1);
+}
+
+const CURVE = /^(ease(-in|-out|-in-out)?|linear)$/;
+/** What a value is to `transition`: 'time', 'curve', a whole 'transition', or null. */
+export function timing(value) {
+  const words = value?.trim().split(/[\s,]+/) ?? [];
+  const isTime = (w) => /^(\d+\.?\d*|\.\d+)m?s$/i.test(w);
+  if (words.length === 1) return isTime(words[0]) ? 'time' : CURVE.test(words[0]) ? 'curve' : null;
+  return words.some(isTime) && words.every((w) => isTime(w) || /^[a-z-]+$/i.test(w)) ? 'transition' : null;
+}
+
+/** A transition that takes its time, its curve or everything from a variable. */
+export function useTiming(raw, name, all) {
+  const kind = timing(resolve(all[name], all));
+  if (kind === 'transition') return `var(${name})`;
+  const one = (part) => {
+    const words = part.trim().match(/var\([^()]*\)|\S+/g) ?? [];
+    const kinds = words.map((w) => timing(resolve(w, all)));
+    // Nothing of a whole transition can be changed without writing it out.
+    if (kinds.includes('transition')) return one(resolve(part, all));
+    const at = kinds.indexOf(kind);
+    if (at >= 0) words[at] = `var(${name})`;
+    else words.push(`var(${name})`);
+    // A curve does nothing without a time.
+    if (kind === 'curve' && !kinds.includes('time')) words.splice(-1, 0, '150ms');
+    return words.join(' ');
+  };
+  return (raw && raw !== 'none' ? raw : '').split(',').map(one).join(', ');
+}
+
+/** Where a value is written, or its selector if the property isn't there: [from, to], or null. */
+export function locate(text, selector, name) {
+  const r = find(text, selector);
+  if (!r) return null;
+  // `border-color` can also be written as part of `border`.
+  const d = name && r.decls.findLast((d) => d.name === name || name.startsWith(`${d.name}-`));
+  if (!d) return [r.start, r.start + text.slice(r.start, r.open).trimEnd().length];
+  const from = text.indexOf(':', d.from + d.name.length) + 1;
+  const start = from + text.slice(from, d.to).search(/\S|$/);
+  return [start, start + d.value.length];
 }
 
 export const lineOf = (text, selector) => {

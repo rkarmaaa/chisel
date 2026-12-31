@@ -1,18 +1,22 @@
 //! Chisel's icon beside the clock: pause, open the editor, quit. Its thread sleeps until clicked.
 
 use crate::bindings::*;
-use crate::startup;
-use std::sync::OnceLock;
+use crate::{accent, startup};
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows_core::{HSTRING, PCWSTR, w};
 
 pub enum Command {
     Edit,
     Pause,
+    /// Windows has another accent color.
+    Accent,
 }
 
 const WM_ICON: u32 = 0x8000 + 1; // WM_APP + 1
 const WM_PAUSED: u32 = 0x8000 + 2;
+const WM_SETTINGCHANGE: u32 = 0x1A;
+const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x320;
 const WM_LBUTTONUP: u32 = 0x202;
 const WM_RBUTTONUP: u32 = 0x205;
 const EDIT: usize = 1;
@@ -22,12 +26,14 @@ const QUIT: usize = 4;
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static PAUSED: AtomicBool = AtomicBool::new(false);
+static ACCENT: Mutex<Option<accent::Palette>> = Mutex::new(None);
 static ACT: OnceLock<Box<dyn Fn(Command) + Send + Sync>> = OnceLock::new();
 /// Explorer sends this to every window when it starts, because its icons are gone then.
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
 
 pub fn start(act: impl Fn(Command) + Send + Sync + 'static) {
     _ = ACT.set(Box::new(act));
+    *ACCENT.lock().unwrap() = Some(accent::read());
     std::thread::spawn(|| unsafe {
         let instance = GetModuleHandleW(PCWSTR::null());
         let class = WNDCLASSW { lpfnWndProc: Some(window_proc), hInstance: instance.cast(), lpszClassName: w!("ChiselTray"), ..Default::default() };
@@ -149,6 +155,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             _ => {}
         },
         WM_PAUSED => show(NIM_MODIFY, None),
+        // Both arrive for many other reasons, and several times for one change.
+        WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
+            let now = Some(accent::read());
+            if std::mem::replace(&mut *ACCENT.lock().unwrap(), now) != now {
+                act(Command::Accent);
+            }
+        }
         m if Some(&m) == TASKBAR_CREATED.get() => show(NIM_ADD, None),
         _ => return unsafe { DefWindowProcW(hwnd, message, w, l) },
     }

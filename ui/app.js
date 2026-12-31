@@ -1,8 +1,10 @@
 import { appName, CATALOG, matches, short, STATES, withState } from './catalog.js';
 import { codeEditor } from './code.js';
+import { formatStyle } from './format.js';
 import { icon } from './icons.js';
-import { countUses, indentOf, normalize, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables } from './sheet.js';
-import { exportTheme, localFiles, readTheme, THEMES } from './themes.js';
+import { accents, countUses, indentOf, locate, normalize, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables, timing, useTiming } from './sheet.js';
+import { drawPreview, fitPreview } from './preview.js';
+import { themeMenu } from './theme-menu.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
@@ -13,6 +15,7 @@ const el = (tag, props = {}, ...kids) => {
 document.querySelectorAll('[data-icon]').forEach((b) => b.prepend(icon(b.dataset.icon)));
 
 let text = '';
+let themes = null; // the menu of themes, once it is ready
 let connected = false;
 let nodes = []; // { h, ty, id, title, r, path }
 let kind = null; // what is being styled
@@ -24,18 +27,23 @@ const answers = [{ errors: [], nodes: [] }, { errors: [], nodes: [] }];
 
 // ---- Talking to Chisel ---------------------------------------------------------------------
 
-const post = (path, body = '') => fetch(path, { method: 'POST', headers: { 'X-Chisel': '1' }, body }).catch(() => null);
+// A request that is on its way survives a reload of the page, up to the 64 KB browsers allow.
+const post = (path, body = '') => fetch(path, { method: 'POST', headers: { 'X-Chisel': '1' }, body, keepalive: typeof body === 'string' && body.length < 20000 }).catch(() => null);
 const send = (message) => post('/send', JSON.stringify(message));
 
 // Holding an arrow key makes many versions of the style: only the latest is worth sending.
 let sending = false;
 let waiting = false;
+let unsaved = false; // Chisel has not confirmed the latest version yet
 async function pushCss() {
+  unsaved = true;
   if (sending) return void (waiting = true);
   sending = true;
   do {
     waiting = false;
-    await post('/css', text);
+    const sent = text;
+    const r = await post('/css', sent);
+    if (r?.ok && sent === text) unsaved = false;
   } while (waiting);
   sending = false;
 }
@@ -50,11 +58,18 @@ events.onmessage = (e) => {
 
 const on = {
   start(m) {
+    Object.assign(accents, m.accents);
     $('file').textContent = m.file;
     $('autostart').checked = m.autostart;
-    replaceText(m.text, false);
+    comeBack(m.text);
   },
   status,
+  accent(m) {
+    Object.assign(accents, m.colors);
+    drawVariables();
+    syncControls();
+    themes?.draw();
+  },
   file: (m) => replaceText(m.text, false),
   changed: (m) => refresh(!!m.start),
   applied(m) {
@@ -64,6 +79,11 @@ const on = {
     errors = [...new Map(all).values()].sort((a, b) => a.line - b.line);
     drawProblems();
     drawHead();
+    if (m.start) askScene();
+  },
+  scene(m) {
+    scene = m.roots;
+    drawScene();
   },
   error: (m) => toast(m.message),
   tree(m) {
@@ -78,16 +98,19 @@ const on = {
     answers[+!!m.start].nodes = found;
     nodes = answers.flatMap((a) => a.nodes);
     drawKinds();
-    if (!kind) return m.start ? undefined : choose(CATALOG[0][1][0]);
+    if (!kind) return m.start ? undefined : openView();
     drawHead();
     if (!props.length) askProps();
+    if (m.start) askScene();
   },
   props(m) {
     if (m.h !== example()?.h || !!m.start !== example().start) return;
     const first = !props.length;
     props = m.props;
-    if (first) drawControls();
-    else syncControls();
+    if (first) {
+      drawControls();
+      scrollBack();
+    } else syncControls();
     drawProps();
   },
   hover: (m) => markKind(m.h),
@@ -144,6 +167,73 @@ function replaceText(next, remember = true, own = false) {
   drawVariables();
   syncControls();
   drawStyled();
+  themes?.draw();
+}
+
+// ---- Surviving a reload ----------------------------------------------------------------------
+
+const PANES = ['look', 'vars', 'side'];
+let kept = JSON.parse(sessionStorage.page ?? 'null');
+let scrolls = kept?.view.scrolls;
+
+addEventListener('pagehide', () => {
+  // The version typed while another was being sent has not left yet.
+  if (waiting) post('/css', text);
+  const page = {
+    text, unsaved,
+    past: [], future: [],
+    code: code.where(),
+    view: {
+      sel: kind?.sel, app, state,
+      vars: !$('vars').hidden,
+      code: !document.body.classList.contains('no-code'),
+      menu: ['themes', 'settings'].find((id) => $(id).matches(':popover-open')),
+      scrolls: PANES.map((id) => $(id).scrollTop),
+    },
+  };
+  // Browsers keep about 5 MB for a page: the latest steps matter most.
+  let room = 1e6;
+  for (const [from, to] of [[past, page.past], [future, page.future]]) {
+    for (const step of from.toReversed()) if ((room -= step.length) > 0) to.unshift(step);
+  }
+  sessionStorage.page = JSON.stringify(page);
+});
+
+/** The style as Chisel has it, unless this page has changes that never reached it. */
+function comeBack(theirs) {
+  const page = kept;
+  kept = null;
+  const mine = unsaved ? text : page?.unsaved ? page.text : null;
+  if (page && (page.text === theirs || mine !== null)) {
+    past.push(...page.past);
+    future.push(...page.future);
+  }
+  replaceText(theirs, false);
+  if (mine !== null) replaceText(mine, true, true);
+  $('undo').disabled = !past.length;
+  $('redo').disabled = !future.length;
+  if (page) code.comeBack(page.code);
+  view = page?.view;
+}
+let view = null;
+
+/** Opens the element, state and panels that were open. */
+function openView() {
+  const v = view ?? {};
+  view = null;
+  const k = v.sel && (known().find((k) => k.sel === v.sel) ?? custom(v.sel, ''));
+  choose(k || CATALOG[0][1][0], k ? v.app : null, k ? v.state : null);
+  if (!k) return;
+  if (v.vars) showVariables(true);
+  showCode(v.code);
+  if (v.menu) $(v.menu).showPopover();
+  scrollBack();
+}
+/** Again once the fields that depend on the element are there, which makes the page longer. */
+function scrollBack() {
+  if (!scrolls) return;
+  PANES.forEach((id, i) => ($(id).scrollTop = scrolls[i]));
+  if (props.length) scrolls = null;
 }
 
 function travel(from, to) {
@@ -192,6 +282,9 @@ addEventListener('keydown', (e) => {
 const code = codeEditor($('css'), {
   onType: (next) => replaceText(next),
   onMove: () => drawFooter(),
+  onSave: () => tidy(true),
+  // Not when another window comes to the front, only when going somewhere else in this page.
+  onLeave: () => setTimeout(() => $('autoformat').checked && document.hasFocus() && !code.focused() && tidy(false), 250),
   know: {
     selectors() {
       const all = new Map(known().filter((k) => !k.sel.includes(' ')).map((k) => [k.sel, k.name]));
@@ -221,6 +314,23 @@ function useIndent(next, change = true) {
   $('indent').firstChild.textContent = indentName(next);
   if (change && old !== INDENTS[next]) replaceText(reindent(text, old, INDENTS[next]), true, true);
 }
+// ---- Prettier
+
+$('autoformat').checked = localStorage.autoformat !== 'off';
+$('autoformat').onchange = () => (localStorage.autoformat = $('autoformat').checked ? 'on' : 'off');
+
+async function tidy(asked) {
+  const from = text;
+  try {
+    const next = await formatStyle(from, INDENTS[indent]);
+    // Typing goes on while Prettier works: what is being written comes first.
+    if (text === from) replaceText(next, true, true);
+  } catch {
+    if (asked) toast('Non riesco a formattare: controlla che ogni parentesi { abbia la sua }');
+  }
+}
+$('format').onclick = () => tidy(true);
+
 $('indent').append('', icon('caret'));
 $('indent').onclick = () => {
   const menu = $('unit-menu');
@@ -260,10 +370,27 @@ $('grip').onkeydown = (e) => {
   if (by) codeWidth(Math.max(240, Math.min(innerWidth - 600, $('code').offsetWidth + by)));
 };
 
-$('code-toggle').onclick = () => {
-  const hidden = document.body.classList.toggle('no-code');
-  $('code-toggle').ariaPressed = String(!hidden);
+const showCode = (on) => {
+  document.body.classList.toggle('no-code', !on);
+  $('code-toggle').ariaPressed = String(on);
 };
+$('code-toggle').onclick = () => showCode(document.body.classList.contains('no-code'));
+
+/** Goes to where a value is written; failing that, to its element. */
+function findInCode(name) {
+  // A state with nothing of its own looks like the element does always.
+  const places = [[selector(), name], [selectorFor(null), name], [selector()], [selectorFor(null)]];
+  const written = places.filter(([s, n]) => !n || values(text, s)[n] !== undefined || locate(text, s, n)?.[0] !== locate(text, s)?.[0]);
+  const at = written.map(([s, n]) => locate(text, s, n)).find(Boolean);
+  if (!at) return toast(`“${kind.name}” non è ancora nel CSS: cambia un valore e comparirà.`);
+  showCode(true);
+  code.select(...at);
+}
+let touched = null; // the property of the field used last
+const touch = (e) => (touched = e.target.closest?.('[data-prop]')?.dataset.prop ?? touched);
+$('controls').addEventListener('focusin', touch);
+$('controls').addEventListener('pointerdown', touch);
+$('find').onclick = () => findInCode(touched);
 
 function drawProblems() {
   $('problems').replaceChildren(
@@ -350,7 +477,7 @@ function drawStyled() {
   const styled = rules(text).filter((r) => r.decls.length).map((r) => r.selector);
   for (const b of document.querySelectorAll('.kind[data-sel]')) {
     b.classList.toggle('styled', styled.some((s) => s === b.dataset.sel || (b.dataset.sel.startsWith('TaskListButton') && plain(s) === b.dataset.sel) || plain(s) === b.dataset.sel));
-    b.ariaCurrent = String(b.dataset.sel === kind?.sel);
+    b.ariaCurrent = String($('vars').hidden && b.dataset.sel === kind?.sel);
   }
 }
 
@@ -375,6 +502,7 @@ function choose(k, only = null, when = null) {
   kind = k;
   app = only;
   state = when;
+  touched = null;
   showVariables(false);
   props = [];
   $('look').scrollTop = 0;
@@ -383,7 +511,41 @@ function choose(k, only = null, when = null) {
   drawStyled();
   drawProps();
   askProps();
+  $('preview').hidden = !inStart();
+  if (inStart()) drawScene();
+  askScene();
 }
+
+// ---- The Start menu, drawn here
+
+let scene = null;
+let sceneTimer;
+const inStart = () => !!kind?.sel.startsWith('StartMenu');
+function askScene() {
+  clearTimeout(sceneTimer);
+  // A little later than the style, so that several changes in a row make one drawing.
+  if (inStart() && $('preview').open) sceneTimer = setTimeout(() => send({ t: 'scene', start: true }), 60);
+}
+const sceneFrame = () => find('StartMenu #AcrylicBorder')[0]?.r ?? null;
+function drawScene() {
+  const frame = sceneFrame();
+  if (!scene || !frame || !inStart()) return;
+  drawPreview($('scene'), scene, frame);
+  markScene();
+}
+/** Outlines what is being styled. */
+function markScene() {
+  const mine = new Set(find(kind.sel).map((n) => n.h));
+  for (const e of $('scene').querySelectorAll('[data-h]')) e.classList.toggle('mine', mine.has(e.dataset.h));
+}
+$('preview').ontoggle = askScene;
+new ResizeObserver(() => sceneFrame() && $('scene').firstChild && fitPreview($('scene'), sceneFrame())).observe($('scene'));
+$('scene').onclick = (e) => {
+  for (let at = e.target; at && at !== $('scene'); at = at.parentElement) {
+    const k = at.dataset.h && kindOf(at.dataset.h);
+    if (k && k.sel !== 'StartMenu') return choose(k);
+  }
+};
 
 function askProps() {
   const e = example();
@@ -475,6 +637,7 @@ const GROUPS = {
     { name: 'scale', label: 'Scala', icon: 'size', kind: 'range', units: ['%', ''], rest: 1 },
     { name: 'rotate', label: 'Rotazione', icon: 'rotate', kind: 'range', units: ['deg', 'turn', 'rad'], min: -360, rest: 0 },
   ]],
+  flow: ['Transizione', [{ name: 'transition', label: 'Durata', icon: 'clock', kind: 'transition' }]],
   look: ['Visibilità', [
     { name: 'opacity', label: 'Opacità', icon: 'eye', kind: 'range', units: ['%', ''], max: 1, rest: 1 },
     { name: 'display', label: 'Nascondi', icon: 'hidden', kind: 'check', value: 'none' },
@@ -491,6 +654,8 @@ const offered = (g) => {
   if (kind.hide?.includes(g)) return false;
   if (kind.show.includes(g)) return true;
   if (g === 'size' && kind.show.includes('icon')) return false;
+  // Going from one state to another is what takes time.
+  if (g === 'flow') return !!kind.states;
   return !!NEEDS[g]?.some((n) => props.some((p) => p.name === n));
 };
 
@@ -511,6 +676,7 @@ function shell(name, f) {
   const box = el('span', { className: 'in' });
   const label = el('button', { className: 'label', title: 'Variabili e altro' }, icon(f.icon), name.toLowerCase());
   const r = el('span', { className: 'field' }, label, box);
+  r.dataset.prop = f.name;
   label.onclick = () => openMenu(f, r, label);
   return { r, label, box };
 }
@@ -542,7 +708,7 @@ function syncControls() {
 
 const UNIT_NAMES = {
   px: 'pixel', '%': 'percentuale', em: 'altezza del testo', vw: 'larghezza della finestra', vh: 'altezza della finestra',
-  deg: 'gradi', turn: 'giri', rad: 'radianti', '': 'numero',
+  ms: 'millisecondi', s: 'secondi', deg: 'gradi', turn: 'giri', rad: 'radianti', '': 'numero',
 };
 const measure = (value) => {
   const m = String(value ?? '').trim().replace(',', '.').match(/^([-+]?(?:\d+\.?\d*|\.\d+))\s*([a-z%]*)$/i);
@@ -557,6 +723,7 @@ function worth(unit, f) {
   const view = sizeOf(path.find((n) => n.ty !== 'StartMenu' && n.r?.[2] > 0));
   if (/^[sld]?v[wh]$/.test(unit)) return (view?.[unit.endsWith('h') ? 1 : 0] || 100) / 100;
   if (unit === 'em' || unit === 'rem') return 14;
+  if (unit === 's') return 1000;
   if (unit === 'turn') return 360;
   if (unit === 'rad') return 180 / Math.PI;
   if (unit !== '%') return 1;
@@ -576,7 +743,7 @@ function usualUnit(f) {
   return view && sizeOf(path.at(-1))?.[0] > view[0] * 0.9 ? '%' : 'px';
 }
 
-/** A number to type, with its unit. Arrow keys change it: Shift for bigger steps, Alt for smaller. */
+/** A number to type, with its unit. Arrow keys and the wheel change it: Shift for bigger steps, Alt for smaller. */
 function number(box, f, write) {
   const n = el('input', { id: f.id ?? '', inputMode: 'decimal', ariaLabel: f.label ?? '', autocomplete: 'off', spellcheck: false });
   const units = f.units ?? [];
@@ -590,7 +757,8 @@ function number(box, f, write) {
     mark.firstChild.textContent = { deg: '°', '': units.length > 1 ? '×1' : '' }[u] ?? u;
   };
   showUnit(unit);
-  const put = (v) => write(`${f.min < 0 ? v : Math.max(0, v)}${unit}`);
+  const within = (v) => Math.min((f.max ?? Infinity) / worth(unit, f), f.min < 0 ? v : Math.max(0, v));
+  const put = (v) => write(`${within(v)}${unit}`);
   const toUnit = (next) => {
     const v = inUnit((measure(n.value)?.n ?? 0) * worth(unit, f), next, f);
     showUnit(next);
@@ -613,16 +781,29 @@ function number(box, f, write) {
     drawVariables();
   };
   selectAll(n);
-  n.onkeydown = (e) => {
-    if (e.key === 'Enter') return void n.blur();
-    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  const nudge = (e, way) => {
     e.preventDefault();
-    const step = f.step ?? { '': 0.1, em: 0.1, turn: 0.05, rad: 0.1 }[unit] ?? 1;
-    const by = step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * (e.key === 'ArrowUp' ? 1 : -1);
-    const v = +((measure(n.value)?.n ?? 0) + by).toFixed(3);
-    n.value = f.min < 0 ? v : Math.max(0, v);
+    const step = f.step ?? { '': 0.1, em: 0.1, turn: 0.05, rad: 0.1, ms: 10, s: 0.05 }[unit] ?? 1;
+    const by = step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * way;
+    n.value = within(+((measure(n.value)?.n ?? 0) + by).toFixed(3));
     put(+n.value);
   };
+  n.onkeydown = (e) => {
+    if (e.key === 'Enter') return void n.blur();
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') nudge(e, e.key === 'ArrowUp' ? 1 : -1);
+  };
+  // Only once clicked, so that scrolling the page never changes a value by accident.
+  let turned = 0;
+  n.addEventListener('wheel', (e) => {
+    if (document.activeElement !== n || e.ctrlKey) return;
+    e.preventDefault();
+    // Shift turns the wheel sideways. A touchpad sends many small moves: 50 of them make a step.
+    turned += (e.deltaY || e.deltaX) * (e.deltaMode ? 40 : 1);
+    if (Math.abs(turned) < 50) return;
+    // A quick turn arrives as one big move.
+    nudge(e, -Math.sign(turned) * Math.max(1, Math.round(Math.abs(turned) / 100)));
+    turned = 0;
+  }, { passive: false });
   /** Shows a CSS value, or a plain number in the unit that suits the field. */
   return (value) => {
     if (document.activeElement === n) return;
@@ -664,7 +845,60 @@ $('unit-menu').onkeydown = (e) => {
   all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
 };
 
+/** A value to pick from a list, which opens like the one of the units. */
+function choice(box, label, options, write) {
+  let now = null;
+  const b = el('button', { className: 'choice', ariaLabel: label, title: label, onclick() {
+    const menu = $('unit-menu');
+    menu.replaceChildren(...Object.entries(options).map(([value, name]) => el('button', { role: 'option', ariaSelected: String(value === now), className: 'plain', onclick() {
+      menu.hidePopover();
+      b.focus();
+      write(value);
+    } }, el('span', { textContent: name }))));
+    showBy(menu, b);
+  } }, el('span'), icon('caret'));
+  box.append(b);
+  return (value) => {
+    now = value;
+    b.firstChild.textContent = options[value];
+  };
+}
+
+const CURVES = { 'ease-out': 'rallenta', 'ease-in': 'accelera', 'ease-in-out': 'morbida', linear: 'costante' };
+const curveOf = (v) => (v in CURVES ? v : 'ease-out');
+
+/** `background 150ms`, `scale 0.2s ease-out`: what, how long and along which curve. Writes null when it takes no time. */
+function transitionInput(box, f, write) {
+  let [what, time, ease] = ['all', '0ms', 'ease-out'];
+  const moves = () => what === 'all' || what === 'transform';
+  const put = () => write(parseFloat(time) ? [what === 'all' ? '' : what, time, moves() && ease !== 'ease-out' ? ease : ''].filter(Boolean).join(' ') : null);
+  const showTime = number(box, { ...f, units: ['ms', 's'] }, (v) => ((time = v), put()));
+  const showWhat = choice(box, 'Che cosa cambia gradualmente', { all: 'tutto', background: 'sfondo', opacity: 'opacità', transform: 'movimento' }, (v) => ((what = v), put()));
+  const showEase = choice(box, 'Curva del movimento', CURVES, (v) => ((ease = v), put()));
+  const [whatBox, easeBox] = box.querySelectorAll('.choice');
+  return (v) => {
+    const m = v?.match(/^(?:([a-z-]+)\s+)?([\d.]+m?s)(?:\s+(ease(?:-in-out|-in|-out)?|linear))?$/);
+    const timed = !!m && parseFloat(m[2]) > 0;
+    if (m) [what, time, ease] = [/^(scale|translate|rotate)$/.test(m[1]) ? 'transform' : m[1] === 'background-color' ? 'background' : (m[1] ?? 'all'), m[2], curveOf(m[3])];
+    else time = '0ms';
+    showTime(time);
+    showWhat(what);
+    showEase(ease);
+    whatBox.hidden = !timed;
+    easeBox.hidden = !timed || !moves();
+  };
+}
+
 const KINDS = {
+  transition(f, box, id) {
+    const show = transitionInput(box, { ...f, id }, (v) => change(f.name, v ?? (state ? 'none' : null)));
+    return {
+      sync(v) {
+        show(v);
+        return v !== undefined;
+      },
+    };
+  },
   range(f, box, id) {
     const show = number(box, { ...f, id }, (v) => change(f.name, v));
     return {
@@ -767,13 +1001,20 @@ function selectAll(input) {
   input.addEventListener('focus', () => input.select());
 }
 
-/** The HEX code, and its square: a click opens the browser's color picker. */
+/** The HEX code, its square, which opens the browser's color picker, and how opaque it is. */
 function colorInput(box, id, label, write) {
   const pick = el('input', { type: 'color', ariaLabel: `Scegli ${label || 'il colore'}` });
   const hex = el('input', { className: 'hex', id, ariaLabel: `${label || 'Colore'}, codice HEX`, autocomplete: 'off', spellcheck: false, maxLength: 64 });
   const square = el('span', { className: 'square' }, pick);
   box.append(hex, square);
   let alpha = 1;
+  const showAlpha = number(box, { label: `${label || 'Colore'}, opacità`, units: ['%'], max: 1 }, (v) => {
+    paint(pick.value, parseFloat(v) / 100);
+    hex.value = code();
+    write(code());
+  });
+  box.lastChild.classList.add('alpha');
+  box.lastChild.title = 'Opacità del colore: 0% è trasparente';
   const read = () => {
     const typed = hex.value.trim();
     const code = typed.match(/^#?([\da-f]{1,8})$/i)?.[1];
@@ -784,6 +1025,7 @@ function colorInput(box, id, label, write) {
   const paint = (c, a) => {
     pick.value = c;
     alpha = a;
+    showAlpha(Math.round(a * 100) / 100);
     square.style.setProperty('--now', c + hex2(a * 255));
   };
   const code = () => (pick.value + (alpha < 1 ? hex2(alpha * 255) : '')).toUpperCase();
@@ -817,10 +1059,13 @@ function colorInput(box, id, label, write) {
     hex.value = code();
     write(code());
   };
-  return ([c, a]) => {
+  const show = ([c, a]) => {
     paint(c, a);
     if (document.activeElement !== hex) hex.value = code();
   };
+  /** Another color, as opaque as this one. */
+  show.withAlpha = (c) => c + (alpha > 0 && alpha < 1 ? hex2(alpha * 255).toUpperCase() : '');
+  return show;
 }
 
 const SWATCHES = ['#111111', '#2B2B2B', '#F2F2F2', '#3B6CF0', '#17A3B8', '#1FA97A', '#F0A13A', '#E5533D', '#D6457F', '#7A5AE0'];
@@ -830,7 +1075,7 @@ function fillEditor() {
   const line = (label, i) => shell(label, { name: 'background', icon: i, kind: label === 'Colore' ? 'color' : '' });
   const color = line('Colore', 'drop');
   const swatches = el('span', { className: 'swatches' }, ...SWATCHES.map((c) => {
-    const b = el('button', { title: c, ariaLabel: `Colore ${c}`, onclick: () => change('background', c) });
+    const b = el('button', { title: c, ariaLabel: `Colore ${c}`, onclick: () => change('background', showColor.withAlpha(c)) });
     b.style.background = c;
     return b;
   }));
@@ -871,6 +1116,7 @@ function fillEditor() {
       syncControls();
     },
   }, icon(looks[name]), name.toLowerCase())));
+  tabs.dataset.prop = 'background';
   live.push((now, own) => {
     const v = own.background === undefined ? undefined : now.background;
     tabs.firstChild.lastChild.textContent = state ? 'come sempre' : 'originale';
@@ -938,7 +1184,28 @@ function readColor(v) {
 
 // ---- Variables -----------------------------------------------------------------------------
 
-const typeOf = (value) => (readColor(value) ? 'color' : measure(value) ? 'size' : 'text');
+const FONT = /^["'\p{L}][\p{L}\d\s"',-]*$/u;
+/** color, time, curve, transition, size, text (a font or a word) or other. */
+const typeOf = (value) => (readColor(value) ? 'color' : timing(value) ?? (measure(value) ? 'size' : FONT.test(value ?? '') && value !== 'none' ? 'text' : 'other'));
+
+// The page shows them by type, one group under the other.
+const VAR_GROUPS = [
+  { id: 'color', name: 'Colori', types: ['color'], add: { color: ['Colore', 'drop'] } },
+  { id: 'size', name: 'Misure', types: ['size'], add: { size: ['Misura', 'size'] } },
+  { id: 'time', name: 'Tempi e transizioni', types: ['time', 'curve', 'transition'], add: { time: ['Durata', 'clock'], curve: ['Curva', 'corner'], transition: ['Transizione', 'gradient'] } },
+  { id: 'text', name: 'Testi e font', types: ['text'], add: { text: ['Testo', 'text'] } },
+  { id: 'custom', name: 'Personalizzate', types: ['other'], add: { other: ['Variabile', 'braces'] }, note: 'Qualsiasi valore CSS: sfumature, immagini, bordi interi, parti di altri valori.' },
+];
+const FRESH = {
+  color: ['colore', '#3B6CF0'], size: ['misura', '10px'], time: ['tempo', '150ms'], curve: ['curva', 'ease-in-out'],
+  transition: ['transizione', 'background 150ms'], text: ['testo', 'Segoe UI'], other: ['variabile', 'linear-gradient(#2A2A2A, #161616)'],
+};
+// Those made as custom stay so whatever they contain. It is only about where the page shows them.
+const customNames = new Set(JSON.parse(localStorage.customVariables ?? '[]'));
+function keepCustom(name, on) {
+  customNames[on ? 'add' : 'delete'](name);
+  localStorage.customVariables = JSON.stringify([...customNames]);
+}
 const swatch = (value) => {
   const c = resolve(value, variables(text));
   if (!readColor(c)) return null;
@@ -957,42 +1224,72 @@ function showVariables(on) {
 $('vars-open').onclick = () => showVariables(true);
 
 function freeName(type) {
-  const base = { color: 'colore', size: 'misura', text: 'testo' }[type];
   const all = variables(text);
   let n = 1;
-  while (`--${base}-${n}` in all) n++;
-  return `--${base}-${n}`;
+  while (`--${FRESH[type][0]}-${n}` in all) n++;
+  return `--${FRESH[type][0]}-${n}`;
 }
-for (const b of document.querySelectorAll('[data-new]')) {
-  b.onclick = () => {
-    const name = freeName(b.dataset.new);
-    replaceText(setVariable(text, name, { color: '#3B6CF0', size: '10px', text: 'Segoe UI' }[b.dataset.new]), true, true);
-    const input = $('var-list').querySelector(`[data-name="${name}"] .name`);
-    input?.focus();
-    input?.select();
-  };
+function addVariable(type) {
+  const name = freeName(type);
+  keepCustom(name, type === 'other');
+  replaceText(setVariable(text, name, FRESH[type][1]), true, true);
+  const input = $('var-list').querySelector(`[data-name="${name}"] .name`);
+  input?.focus();
+  input?.select();
+}
+
+// Always there, before any other: it isn't in the file, so it can't be renamed or removed.
+const accentUses = () => text.match(/(?<![\w-])accentcolor(?![\w-])/gi)?.length ?? 0;
+const usesText = (n) => (n === 1 ? 'usata 1 volta' : n ? `usata ${n} volte` : 'non usata');
+function drawAccent() {
+  const row = $('var-list').querySelector('[data-name=AccentColor]');
+  if (!row) return;
+  row.querySelector('.in').replaceChildren(swatch('AccentColor') ?? '', el('code', { textContent: accents.AccentColor ?? 'letto da Windows' }),
+    el('span', { className: 'shades' }, ...Object.keys(accents).filter((n) => n !== 'AccentColor').map((n) => {
+      const s = swatch(n);
+      if (s) s.title = `${n} ${accents[n]}`;
+      return s ?? '';
+    })));
+  row.querySelector('small').textContent = usesText(accentUses());
 }
 
 let drawnVariables = null;
 let syncVariables = [];
+let grouped = {};
 function drawVariables() {
   const all = variables(text);
   const names = Object.keys(all);
   $('vars-open').lastElementChild.textContent = names.length || '';
   drawChips(all);
   if ($('vars').hidden) return void (drawnVariables = null);
+  // While a value is being typed it can look like another type: its row stays as it is.
+  const typing = $('var-list').contains(document.activeElement) && document.activeElement.closest('[data-name]')?.dataset.name;
+  grouped = Object.fromEntries(names.map((n) => {
+    const type = typeOf(resolve(all[n], all));
+    return [n, n === typing && grouped[n] ? grouped[n] : { type: customNames.has(n) ? 'other' : type }];
+  }));
   // Rows stay while only values change, so typing isn't interrupted.
-  const shape = names.map((n) => n + typeOf(resolve(all[n], all))).join();
+  const shape = names.map((n) => n + grouped[n].type).join();
   if (shape !== drawnVariables) {
     drawnVariables = shape;
     syncVariables = [];
-    $('var-list').replaceChildren(...names.map((name) => variableRow(name, resolve(all[name], all))));
+    const windows = el('section', {}, el('div', { className: 'group' }, el('h3', { textContent: 'Di Windows' })),
+      el('ul', {}, el('li', {}, el('code', { className: 'name', textContent: 'AccentColor' }), el('div', { className: 'in' }), el('small'))),
+      el('p', { textContent: 'Il colore scelto nelle impostazioni di Windows, sempre pronto all’uso. Accanto ci sono le sue tonalità.' }));
+    windows.querySelector('li').dataset.name = 'AccentColor';
+    $('var-list').replaceChildren(windows, ...VAR_GROUPS.map((g) => {
+      const rows = names.filter((n) => g.types.includes(grouped[n].type));
+      const add = Object.entries(g.add).map(([type, [label, sign]]) => el('button', { ariaLabel: `Aggiungi: ${label}`, onclick: () => addVariable(type) }, icon(sign), label));
+      return el('section', {}, el('div', { className: 'group' }, el('h3', { textContent: g.name }), ...add),
+        el('ul', {}, ...rows.map((n) => variableRow(n, resolve(all[n], all), grouped[n].type))), g.note ? el('p', { textContent: g.note }) : '');
+    }));
   }
+  drawAccent();
   syncVariables.forEach((f) => f(all));
 }
+$('var-list').addEventListener('focusout', () => setTimeout(drawVariables));
 
-function variableRow(name, first) {
-  const type = typeOf(first);
+function variableRow(name, first, type) {
   const box = el('div', { className: 'in' });
   const write = (value) => replaceText(setVariable(text, name, value));
   let show;
@@ -1003,20 +1300,36 @@ function variableRow(name, first) {
     const { unit } = measure(first);
     const units = ['deg', 'turn', 'rad'].includes(unit) ? ['deg', 'turn', 'rad'] : unit ? ['px', '%', 'em', 'vw', 'vh'] : [''];
     show = number(box, { label: name, min: -Infinity, units }, write);
+  } else if (type === 'time') {
+    show = number(box, { label: name, min: 0, units: ['ms', 's'] }, write);
+  } else if (type === 'curve') {
+    const c = choice(box, `Curva di ${name}`, CURVES, write);
+    show = (v) => c(curveOf(v));
+  } else if (type === 'transition' && !first.includes(',')) {
+    show = transitionInput(box, { label: name, min: 0 }, (v) => write(v ?? 'all 0ms'));
   } else {
-    const input = el('input', { ariaLabel: `Valore di ${name}`, spellcheck: false, oninput() {
-      if (input.value.trim()) write(input.value.trim());
+    // What is written, `var()` included: here nothing is worked out for the user.
+    const input = el('input', { ariaLabel: `Valore di ${name}`, spellcheck: false, autocomplete: 'off', oninput() {
+      const v = input.value.trim();
+      const whole = v && !/[{}]/.test(v) && !/;(?![^("']*[)"'])/.test(v);
+      input.classList.toggle('bad', !!v && !whole);
+      if (whole) write(v);
     } });
+    box.classList.add('free');
     box.append(input);
-    show = (v) => document.activeElement !== input && (input.value = v);
+    show = (v, raw) => document.activeElement !== input && ((input.value = raw), input.classList.remove('bad'));
   }
   const label = el('input', { className: 'name', value: name, ariaLabel: 'Nome', spellcheck: false, autocomplete: 'off' });
   label.onchange = () => {
-    const next = `--${label.value.trim().replace(/^-+/, '').toLowerCase().replace(/[^\p{L}\d_-]+/gu, '-')}`;
+    const next = `--${label.value.trim().replace(/^-+/, '').replace(/[^\p{L}\d_-]+/gu, '-')}`;
     if (next === '--' || next === name) return void (label.value = name);
     if (next in variables(text)) {
       label.value = name;
       return toast(`${next} esiste già`);
+    }
+    if (customNames.has(name)) {
+      keepCustom(name, false);
+      keepCustom(next, true);
     }
     replaceText(renameVariable(text, name, next), true, true);
   };
@@ -1026,13 +1339,13 @@ function variableRow(name, first) {
   const uses = el('small');
   const remove = el('button', { className: 'link', textContent: 'Elimina', ariaLabel: `Elimina ${name}`, onclick() {
     const n = countUses(text, name);
+    keepCustom(name, false);
     replaceText(removeVariable(text, name), true, true);
     toast(n ? `${name} eliminata: dove era usata resta il suo valore` : `${name} eliminata`);
   } });
   syncVariables.push((all) => {
-    show(resolve(all[name], all));
-    const n = countUses(text, name);
-    uses.textContent = n === 1 ? 'usata 1 volta' : n ? `usata ${n} volte` : 'non usata';
+    show(resolve(all[name], all), all[name]);
+    uses.textContent = (/^accentcolor/i.test(all[name]) ? 'di Windows\n' : '') + usesText(countUses(text, name));
   });
   const li = el('li', {}, label, box, uses, remove);
   li.dataset.name = name;
@@ -1042,7 +1355,8 @@ function variableRow(name, first) {
 /** What a field's name opens: variables to use, making one, removing the value. */
 function openMenu(f, field, label) {
   const all = variables(text);
-  const type = { color: 'color', range: 'size', text: 'text' }[f.kind];
+  const type = { color: 'color', range: 'size', text: 'text', transition: 'time' }[f.kind];
+  const timed = f.kind === 'transition';
   const raw = values(text, selector())[f.name];
   const now = resolve(raw, all);
   const pick = (act) => () => {
@@ -1051,19 +1365,28 @@ function openMenu(f, field, label) {
   };
   const item = (name, act, ...before) => el('button', { onclick: pick(act) }, ...before, name);
   const edit = (next) => () => replaceText(next(), true, true);
-  const fits = type ? Object.keys(all).filter((n) => typeOf(resolve(all[n], all)) === type) : [];
+  const suits = (t) => t === type || (timed && (t === 'curve' || t === 'transition')) || (t === 'other' && (f.kind === 'text' || f.name === 'background'));
+  const fits = type ? Object.keys(all).filter((n) => suits(typeOf(resolve(all[n], all)))) : [];
   const items = fits.map((n) => {
-    const b = item(n, edit(() => set(text, selector(), f.name, `var(${n})`)), swatch(all[n]));
+    const b = item(n, edit(() => set(text, selector(), f.name, timed ? useTiming(raw, n, all) : `var(${n})`)), swatch(all[n]) ?? '');
     b.append(el('small', { textContent: all[n] }));
     return b;
   });
-  if (type && now && !raw.startsWith('var(')) {
+  if (type === 'color') items.unshift(item('Accento di Windows', edit(() => set(text, selector(), f.name, 'AccentColor')), swatch('AccentColor')));
+  const time = timed && raw?.match(/(?<![\w.(-])[\d.]+m?s\b/)?.[0];
+  if (time) {
+    items.push(item('Crea una variabile da questa durata', edit(() => {
+      const name = freeName('time');
+      return set(setVariable(text, name, time), selector(), f.name, raw.replace(time, `var(${name})`));
+    })));
+  } else if (type && !timed && now && !raw.startsWith('var(')) {
     items.push(item('Crea una variabile da questo valore', edit(() => {
       const name = freeName(type);
-      return set(setVariable(text, name, now), selector(), f.name, `var(${name})`);
+      return set(setVariable(text, name, raw), selector(), f.name, `var(${name})`);
     })));
   }
   if (type && !fits.length && !now) items.push(item('Crea la prima variabile', () => showVariables(true)));
+  if (locate(text, selector())) items.push(item('Trova nel CSS', () => findInCode(f.name), icon('code')));
   if (field.classList.contains('set')) items.push(item('Togli', () => field.clear()));
   if (!items.length) items.push(el('p', { textContent: 'Scrivi un valore qui accanto' }));
   const menu = $('var-menu');
@@ -1075,10 +1398,11 @@ function openMenu(f, field, label) {
 }
 
 function tagVariable(row, label, raw, type) {
-  const name = ['color', 'range', 'text'].includes(type) ? raw?.match(/^var\(\s*(--[^\s,)]+)/)?.[1] : null;
+  const name = ['color', 'range', 'text'].includes(type) ? raw?.match(/^var\(\s*(--[^\s,)]+)/)?.[1] : type === 'transition' ? raw?.match(/var\(\s*(--[^\s,)]+)/)?.[1] : null;
   label.querySelector('small')?.remove();
-  if (name) label.append(el('small', { textContent: name }));
-  row.classList.toggle('uses', !!name);
+  const windows = type === 'color' && /^accentcolor/i.test(raw ?? '');
+  if (name || windows) label.append(el('small', { textContent: name ?? 'di Windows' }));
+  row.classList.toggle('uses', !!name || windows);
 }
 
 // Above the code: a strip to click.
@@ -1086,7 +1410,7 @@ function tagVariable(row, label, raw, type) {
 function drawChips(all) {
   const names = Object.keys(all);
   const make = el('button', { title: 'Seleziona un valore nel CSS e premi qui per farne una variabile', onclick: extract, textContent: '+ Variabile' });
-  $('chips').replaceChildren(...names.map((n) => el('button', { title: `Inserisci var(${n}), ora ${all[n]}`, onclick: () => code.insert(`var(${n})`) }, swatch(all[n]), n)), make);
+  $('chips').replaceChildren(el('button', { title: 'Inserisci AccentColor, il colore di Windows', onclick: () => code.insert('AccentColor') }, swatch('AccentColor') ?? '', 'AccentColor'), ...names.map((n) => el('button', { title: `Inserisci var(${n}), ora ${all[n]}`, onclick: () => code.insert(`var(${n})`) }, swatch(all[n]) ?? '', n)), make);
 }
 // Clicking must not take the caret away from the code.
 $('chips').onpointerdown = (e) => e.preventDefault();
@@ -1118,53 +1442,7 @@ $('raw').ontoggle = $('rawfilter').oninput = drawProps;
 
 // ---- Themes --------------------------------------------------------------------------------
 
-const DOTS = ['#ff6b5e', '#ffcb3d', '#3ad0a2', '#6f97ff'];
-$('cards').append(
-  ...THEMES.map((t) => {
-    const bar = el('i');
-    bar.style.background = t.look.bar;
-    for (const d of DOTS) {
-      const b = el('b');
-      b.style.cssText = `--dot:${d};background:${t.look.app};border-radius:${t.look.r}px`;
-      bar.append(b);
-    }
-    return el('button', { onclick: () => useTheme(t.name, t.css) }, t.name, el('span', { className: 'mini' }, bar));
-  }),
-);
-
-function useTheme(name, css) {
-  replaceText(css, true, true);
-  $('themes').hidePopover();
-  toast(`Tema “${name}” applicato. Ctrl+Z per tornare indietro.`);
-}
-
-$('import').onclick = () => $('theme-file').click();
-$('theme-file').onchange = async () => {
-  const [file] = $('theme-file').files;
-  $('theme-file').value = '';
-  if (file) openTheme(file);
-};
-async function openTheme(file) {
-  if (file.size > 1e6) return toast('Il file è troppo grande per essere un tema');
-  const t = readTheme(await file.text(), file.name.replace(/\.css$/i, ''));
-  if (!rules(t.css).some((r) => r.closed)) return toast('Questo file non contiene uno stile');
-  useTheme(t.name, t.css);
-}
-addEventListener('dragover', (e) => e.preventDefault());
-addEventListener('drop', (e) => {
-  e.preventDefault();
-  const [file] = e.dataTransfer.files;
-  if (file) openTheme(file);
-});
-
-$('export').onclick = () => {
-  const name = $('theme-name').value.trim() || 'Il mio tema';
-  const link = el('a', { href: URL.createObjectURL(new Blob([exportTheme(name, text)], { type: 'text/css' })), download: `${name.replace(/[\\/:*?"<>|]/g, '')}.css` });
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  const files = localFiles(text);
-  toast(files.length ? `Tema esportato. Usa ${files.length === 1 ? "un'immagine" : `${files.length} immagini`} del tuo PC: altrove non si vedrà.` : 'Tema esportato');
-};
+themes = themeMenu({ $, el, icon, post, toast, showBy, read: () => text, write: (css) => replaceText(css, true, true) });
 
 useIndent(indent, false);
 

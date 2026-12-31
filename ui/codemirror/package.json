@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild entry.js --bundle --minify --format=esm --target=chrome120 --legal-comments=none --outfile=../codemirror.js"
+    "build": "esbuild codemirror=entry.js prettier=prettier.js --bundle --minify --format=esm --target=chrome120 --legal-comments=none --outdir=.."
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -14,6 +14,7 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
     "@lezer/highlight": "^1.2.5",
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "prettier": "^3.10.3"
   }
 }

@@ -1,0 +1,86 @@
+/* Tema Chisel: Grafite */
+
+:root {
+  /* Grigi: ogni tono ha R, G e B identici */
+  --grigio-1: #0E0E0E;
+  --grigio-2: #121212;
+  --grigio-3: #181818;
+  --grigio-4: #1C1C1C;
+  --grigio-5: #202020;
+  --grigio-6: #262626;
+  --grigio-7: #2E2E2E;
+  --grigio-8: #5C5C5C;
+
+  /* Bianchi per i testi, mai puri */
+  --bianco-1: #E4E4E4;
+  --bianco-2: #B8B8B8;
+  --bianco-3: #8C8C8C;
+
+  /* Il colore scelto in Windows, nella tonalità che usa sullo scuro */
+  --accento: AccentColorLight2;
+
+  /* Ruoli: nel tema usa questi */
+  --sfondo-profondo: var(--grigio-1);
+  --sfondo: var(--grigio-2);
+  --superficie: var(--grigio-3);
+  --hover: var(--grigio-4);
+  --attivo: var(--grigio-5);
+  --premuto: var(--grigio-3);
+  --bordo-tenue: var(--grigio-5);
+  --bordo: var(--grigio-6);
+  --bordo-forte: var(--grigio-7);
+  --highlight: var(--grigio-8);
+  --testo: var(--bianco-1);
+  --testo-medio: var(--bianco-2);
+  --testo-tenue: var(--bianco-3);
+}
+
+/* Barra */
+
+#BackgroundFill { background: var(--sfondo); }
+#BackgroundStroke { background: var(--bordo-tenue); }
+
+/* App e pulsante Start */
+
+TaskListButton { background: none; border: 1px solid transparent; border-radius: 8px; transition: background 150ms; }
+TaskListButton:hover { background: var(--hover); }
+TaskListButton:active { background: var(--attivo); border-color: var(--bordo); }
+TaskListButton:pressed { background: var(--premuto); }
+
+#LaunchListButton { background: none; border: 1px solid transparent; border-radius: 8px; transition: background 150ms; }
+#LaunchListButton:hover { background: var(--hover); }
+#LaunchListButton:active { background: var(--attivo); border-color: var(--bordo); }
+
+#RunningIndicator { background: var(--highlight); }
+#RunningIndicator:active { background: var(--accento); }
+
+/* Area di notifica */
+
+SystemTrayFrame { color: var(--testo); }
+#DateInnerTextBlock { color: var(--testo-medio); }
+
+OmniButton { border-radius: 8px; transition: background 150ms; }
+OmniButton:hover { background: var(--hover); }
+OmniButton:active { background: var(--attivo); }
+
+#OverflowFlyoutBackgroundBorder { background: var(--superficie); border-color: var(--bordo); }
+
+/* Menu Start */
+
+StartMenu { color: var(--testo); }
+StartMenu #AcrylicBorder { background: var(--sfondo); border-color: var(--bordo); }
+
+StartMenu #SearchBoxToggleButton #BorderElement { background: var(--superficie); border-color: var(--bordo); }
+
+StartMenu #PinnedList GridViewItem #ContentBorder { border-radius: 8px; }
+StartMenu #PinnedList GridViewItem:hover #ContentBorder { background: var(--hover); }
+StartMenu #TopLevelSuggestionsRoot GridViewItem:hover #ContentBorder { background: var(--hover); border-radius: 8px; }
+StartMenu #TopLevelSuggestionsRoot #Subtitle { color: var(--testo-tenue); }
+
+StartMenu CategoryControl > #RootGrid > Border { background: var(--superficie); border-color: var(--bordo); }
+StartMenu CategoryControl #SeeAllButtonLabelTextblock { color: var(--testo-medio); }
+StartMenu #ViewSelectionButton { background: var(--superficie); border-color: var(--bordo); }
+StartMenu #ShowMoreSuggestionsButton { background: var(--superficie); border-color: var(--bordo); }
+
+StartMenu NavigationPaneButton:hover { background: var(--hover); }
+StartMenu ListViewItem:hover { background: var(--hover); }

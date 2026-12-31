@@ -7,17 +7,19 @@ import {
 
 const NUMBERS = { size: ['auto', '100%', '48px'], sides: ['0px', '4px 8px'], font: ['normal'] };
 /** What can be written in a rule, with values worth offering. */
+/** Windows' accent color and its shades: most useful as the value of a variable. */
+const ACCENTS = ['AccentColor', 'AccentColorLight1', 'AccentColorLight2', 'AccentColorLight3', 'AccentColorDark1', 'AccentColorDark2', 'AccentColorDark3'];
 export const PROPERTIES = {
-  background: ['none', '#3B6CF0', 'linear-gradient(90deg, #3B6CF0, #D6457F)', 'url("")'],
+  background: ['none', '#3B6CF0', 'AccentColor', 'linear-gradient(90deg, #3B6CF0, #D6457F)', 'url("")'],
   'backdrop-filter': ['blur(20px)', 'blur(20px) saturate(150%)', 'saturate(150%)'],
   grain: ['0.05', '0.1'],
-  border: ['none', '1px solid #3A3A3A'], 'border-color': [], 'border-width': ['0px', '1px'], 'border-radius': ['8px', '50%'],
-  color: [], 'font-family': ['Segoe UI Variable', 'Bahnschrift', 'Cascadia Code', 'Consolas'], 'font-size': ['12px', '14px'],
+  border: ['none', '1px solid #3A3A3A'], 'border-color': ['AccentColor'], 'border-width': ['0px', '1px'], 'border-radius': ['8px', '50%'],
+  color: ['AccentColor'], 'font-family': ['Segoe UI Variable', 'Bahnschrift', 'Cascadia Code', 'Consolas'], 'font-size': ['12px', '14px'],
   'font-weight': ['300', '400', '600', '700'], 'font-style': [...NUMBERS.font, 'italic'], 'letter-spacing': ['0.05em'], 'text-align': ['left', 'center', 'right'],
   width: NUMBERS.size, height: NUMBERS.size, 'min-width': [], 'min-height': [], 'max-width': ['none'], 'max-height': ['none'],
   margin: NUMBERS.sides, padding: NUMBERS.sides, gap: ['4px'],
   opacity: ['0.5', '1'], display: ['none', 'block'], visibility: ['hidden', 'visible'],
-  scale: ['0.9', '1.1'], translate: ['0px -2px'], rotate: ['45deg'],
+  transition: ['150ms', 'background 150ms', 'scale 200ms ease-out'], scale: ['0.9', '1.1'], translate: ['0px -2px'], rotate: ['45deg'],
   icon: ['url("")'], content: ['""'],
 };
 
@@ -77,7 +79,7 @@ function suggestions(know) {
     const colored = /color|^background$|^border$/.test(at.property);
     const fits = (value) => !!know.swatch(value) === colored;
     const names = Object.keys(all).map((label) => ({ label, detail: all[label], swatch: all[label], boost: fits(all[label]) ? 60 : -60, apply: applyVariable }));
-    const values = inVar ? [] : (PROPERTIES[at.property] ?? []).map((label, i) => ({ label, swatch: label, boost: 50 - i, apply: applyValue }));
+    const values = inVar ? [] : (at.property.startsWith('--') ? ACCENTS : PROPERTIES[at.property] ?? []).map((label, i) => ({ label, swatch: label, boost: 50 - i, apply: applyValue }));
     const typed = word.text.replace(/^var\(\s*/, '');
     const fresh = /:\s*$/.test(context.state.sliceDoc(Math.max(0, word.from - 9), word.from));
     // Not while a number is being typed: Enter would replace it.
@@ -144,7 +146,7 @@ const PHRASES = {
   'on line': 'alla riga', Completions: 'Suggerimenti',
 };
 
-export function codeEditor(parent, { know, onType, onMove }) {
+export function codeEditor(parent, { know, onType, onMove, onSave, onLeave }) {
   const indentation = new Compartment();
   const indent = (unit) => [indentUnit.of(unit), EditorState.tabSize.of(unit === '\t' ? 4 : unit.length)];
   let quiet = false;
@@ -157,12 +159,16 @@ export function codeEditor(parent, { know, onType, onMove }) {
         override: [suggestions(know)], icons: false, activateOnCompletion: () => false,
         addToOptions: [{ render: (o) => (o.swatch && know.swatch(o.swatch)) || document.createElement('i'), position: 20 }],
       }),
-      Prec.high(keymap.of([{ key: 'Enter', run: endDeclaration }])),
+      Prec.high(keymap.of([
+        { key: 'Enter', run: endDeclaration },
+        ...['Mod-s', 'Shift-Alt-f'].map((key) => ({ key, preventDefault: true, run: () => (onSave(), true) })),
+      ])),
       Prec.highest(keymap.of([{ key: 'Tab', run: (v) => completionStatus(v.state) === 'active' && acceptCompletion(v) }])),
       keymap.of([{ key: 'Tab', run: tab, shift: indentLess }, ...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...defaultKeymap]),
       indentation.of(indent('  ')),
       EditorState.phrases.of(PHRASES),
       EditorView.contentAttributes.of({ 'aria-label': 'CSS', spellcheck: 'false' }),
+      EditorView.domEventHandlers({ blur: () => void onLeave() }),
       EditorView.updateListener.of((u) => {
         if (u.docChanged && !quiet) onType(u.state.doc.toString());
         if (u.docChanged || u.selectionSet) onMove();
@@ -183,6 +189,14 @@ export function codeEditor(parent, { know, onType, onMove }) {
       view.dispatch({ changes: { from, to: now.length - end, insert: next.slice(from, next.length - end) } });
       quiet = false;
     },
+    /** Where the person is in the code, to come back to after a reload. */
+    where: () => ({ at: view.state.selection.main.head, top: view.scrollDOM.scrollTop, focused: view.hasFocus }),
+    comeBack({ at, top, focused }) {
+      view.dispatch({ selection: { anchor: Math.min(at, view.state.doc.length) } });
+      if (focused) view.focus();
+      view.requestMeasure({ read() {}, write: () => (view.scrollDOM.scrollTop = top) });
+    },
+    focused: () => view.hasFocus,
     selection: () => view.state.selection.main,
     insert(value) {
       view.dispatch(view.state.replaceSelection(value), { userEvent: 'input' });
@@ -191,6 +205,11 @@ export function codeEditor(parent, { know, onType, onMove }) {
     goTo(number) {
       const line = view.state.doc.line(Math.min(number, view.state.doc.lines));
       view.dispatch({ selection: { anchor: line.from, head: line.to }, effects: EditorView.scrollIntoView(line.from, { y: 'center' }) });
+      view.focus();
+    },
+    select(from, to) {
+      view.dispatch({ selection: { anchor: from, head: to } });
+      view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main, { y: 'center', xMargin: 60 }) });
       view.focus();
     },
     setIndent: (unit) => view.dispatch({ effects: indentation.reconfigure(indent(unit)) }),

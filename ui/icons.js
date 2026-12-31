@@ -54,6 +54,10 @@ const PATHS = {
   folder: '<path d="M3.500 18V6.500h6l2 2.500h9v9a1.500 1.500 0 0 1-1.500 1.500H5A1.500 1.500 0 0 1 3.500 18z"/>',
   user: '<circle cx="12" cy="8.500" r="4"/><path d="M4.500 20c.8-4 3.800-5.500 7.500-5.500s6.700 1.500 7.500 5.500"/>',
   keyboard: '<rect x="2.500" y="6" width="19" height="12" rx="2"/><path d="M6.500 10h.01M10 10h.01M14 10h.01M17.500 10h.01M8 14h8"/>',
+  more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  edit: '<path d="m4 20 1-4L16.5 4.5a2 2 0 0 1 3 3L8 19Z"/>',
+  save: '<path d="M5 4h11l3 3v13H5ZM8.5 4v5h6V4M8.5 20v-6h7v6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
 };
 

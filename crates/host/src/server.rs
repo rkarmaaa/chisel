@@ -4,7 +4,7 @@
 use crate::bindings::*;
 use crate::link::Link;
 use crate::tap::Target;
-use crate::{startup, tray};
+use crate::{accent, startup, themes, tray};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -26,9 +26,13 @@ const ASSETS: &[(&str, &str, &str)] = assets![
     "catalog.js" "text/javascript",
     "code.js" "text/javascript",
     "codemirror.js" "text/javascript",
+    "format.js" "text/javascript",
+    "preview.js" "text/javascript",
+    "prettier.js" "text/javascript",
     "icons.js" "text/javascript",
     "sheet.js" "text/javascript",
     "themes.js" "text/javascript",
+    "theme-menu.js" "text/javascript",
     "icon.svg" "image/svg+xml",
 ];
 
@@ -99,6 +103,10 @@ pub fn run(options: Options) -> Result<(), String> {
     tray::start(move |c| match c {
         tray::Command::Edit => show(),
         tray::Command::Pause => paused.send_css(),
+        tray::Command::Accent => {
+            paused.broadcast(&json!({ "t": "accent", "colors": accents() }).to_string());
+            paused.send_css();
+        }
     });
     // Windows tries IPv6 first for “localhost” and loses a fifth of a second when nobody answers.
     if let Ok(v6) = TcpListener::bind(("::1", port)) {
@@ -266,6 +274,16 @@ impl Hub {
         }
         match (method.as_str(), path.as_str()) {
             ("GET", "/events") => self.events(stream),
+            ("GET", "/themes") if own => reply(&stream, "200 OK", "application/json", themes::list().to_string().as_bytes()),
+            ("POST", "/theme/save" | "/theme/delete") if own && length <= MAX_BODY => {
+                let mut body = vec![0; length];
+                input.read_exact(&mut body)?;
+                let m = serde_json::from_slice(&body).unwrap_or_default();
+                match if path == "/theme/save" { themes::save(&m) } else { themes::delete(&m) } {
+                    Ok(file) => reply(&stream, "200 OK", "text/plain", file.as_bytes()),
+                    Err(e) => reply(&stream, "400 Bad Request", "text/plain", e.as_bytes()),
+                }
+            }
             ("GET", _) => match ASSETS.iter().find(|(name, ..)| path == *name || path == "/" && *name == "/index.html") {
                 Some((name, kind, built_in)) => asset(&stream, kind, name, built_in),
                 None => reply(&stream, "404 Not Found", "text/plain", b""),
@@ -280,7 +298,7 @@ impl Hub {
                     // Changing the style is asking to see it.
                     tray::set_paused(false);
                     self.send_css();
-                    std::fs::write(&self.options.file, text).is_ok()
+                    themes::write(&self.options.file, &text).is_ok()
                 } else {
                     serde_json::from_slice(&body).is_ok_and(|m| self.send(&m))
                 };
@@ -319,6 +337,7 @@ impl Hub {
             "file": self.options.file.display().to_string(),
             "text": *self.css.lock().unwrap(),
             "autostart": startup::is_on(),
+            "accents": accents(),
         });
         _ = tx.send(start.to_string());
         _ = tx.send(self.status.lock().unwrap().to_string());
@@ -331,6 +350,11 @@ impl Hub {
             }
         }
     }
+}
+
+/// Windows' accent colors by name, for the editor to show.
+fn accents() -> Value {
+    accent::NAMES.iter().zip(accent::read()).map(|(name, c)| (name.to_string(), json!(accent::hex(c)))).collect::<serde_json::Map<_, _>>().into()
 }
 
 /// Keeps a copy of a picture beside the style, never replacing a different one.

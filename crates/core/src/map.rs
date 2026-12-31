@@ -35,6 +35,8 @@ pub enum Value {
     Text { ty: Option<&'static str>, text: String },
     Paint(Paint),
     Transform(Transform),
+    /// How later changes of another property happen.
+    Fade(Motion),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -42,6 +44,23 @@ pub struct Transform {
     pub scale: (f32, f32),
     pub translate: (f32, f32),
     pub rotate: f32,
+    pub motion: Motion,
+}
+
+/// How a transform gets to its new value.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Motion {
+    pub ms: f32,
+    pub ease: Ease,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Ease {
+    Linear,
+    In,
+    #[default]
+    Out,
+    InOut,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +72,9 @@ pub struct Prop {
 
 /// Scale, translation and rotation are one value, set on the element itself.
 pub const TRANSFORM: &str = "@transform";
+/// Not properties, but how two of them change.
+pub const FADE_BACKGROUND: &str = "@background";
+pub const FADE_OPACITY: &str = "@opacity";
 
 /// What a button's inner box draws on its behalf.
 pub fn is_box(name: &str) -> bool {
@@ -78,8 +100,9 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
     let mut errors = vec![];
     let mut paint = Paint { fill: Fill::None, blur: 0.0, saturation: 1.0, grain: 0.0 };
     let mut paint_line = None;
-    let mut transform = Transform { scale: (1.0, 1.0), translate: (0.0, 0.0), rotate: 0.0 };
+    let mut transform = Transform { scale: (1.0, 1.0), translate: (0.0, 0.0), rotate: 0.0, motion: Motion::default() };
     let mut transform_line = None;
+    let mut fades = Transition::default();
     for d in decls {
         let v = d.value.as_str();
         let mut set = |name: &str, value| {
@@ -171,6 +194,19 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
                     transform.rotate = angle(v)?;
                     transform_line.get_or_insert(d.line);
                 }
+                "transition" => {
+                    fades = transition(v)?;
+                    transform.motion = fades.motion;
+                    if fades.motion.ms > 0.0 {
+                        // Without a value of its own it still has to travel back from another state's.
+                        transform_line.get_or_insert(d.line);
+                    }
+                    for (name, motion) in [(FADE_BACKGROUND, fades.background), (FADE_OPACITY, fades.opacity)] {
+                        if motion.ms > 0.0 && !(shape && name == FADE_BACKGROUND) {
+                            set(name, Value::Fade(motion));
+                        }
+                    }
+                }
                 "icon" | "src" => set("Source", Value::Text { ty: Some(BITMAP), text: url(v)? }),
                 "content" => set("Text", text(v.trim_matches(['"', '\'']).into())),
                 n if n.starts_with(|c: char| c.is_ascii_uppercase()) => set(n, text(v.trim_matches(['"', '\'']).into())),
@@ -182,6 +218,8 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
             errors.push(css::Error { line: d.line, message });
         }
     }
+    // These have to be there before what they slow down changes.
+    out.sort_by_key(|p| !matches!(p.value, Value::Fade(_)));
     if let Some(line) = paint_line {
         let value = match paint.fill {
             Fill::Color(c) if !paint.uses_effects() => Value::Text { ty: Some(SOLID), text: hex(c) },
@@ -262,6 +300,50 @@ fn angle(s: &str) -> Result<f32, String> {
         _ => (s.trim_end_matches("deg"), 1.0),
     };
     number(n).map(|n| n * degrees).map_err(|_| format!("“{s}” non è un angolo, prova per esempio 45deg"))
+}
+
+#[derive(Default)]
+struct Transition {
+    background: Motion,
+    opacity: Motion,
+    motion: Motion,
+}
+
+/// `200ms`, `background 0.2s, scale 150ms ease-out`, `none`.
+fn transition(v: &str) -> Result<Transition, String> {
+    let mut out = Transition::default();
+    if v == "none" {
+        return Ok(out);
+    }
+    for part in css::split_top(v, ',') {
+        let (mut what, mut time, mut ease) = ("all", None, Ease::default());
+        for word in part.split_whitespace() {
+            let ms = word.strip_suffix("ms").map(|n| (n, 1.0)).or(word.strip_suffix('s').map(|n| (n, 1000.0)));
+            let ms = ms.and_then(|(n, by)| Some(n.parse::<f32>().ok()? * by)).filter(|n| (0.0..=10_000.0).contains(n));
+            match (word, ms) {
+                (_, Some(_)) if time.is_some() => return Err("Le transizioni partono subito: togli il secondo tempo".into()),
+                (_, Some(ms)) => time = Some(ms),
+                ("linear", _) => ease = Ease::Linear,
+                ("ease-in", _) => ease = Ease::In,
+                ("ease" | "ease-out", _) => ease = Ease::Out,
+                ("ease-in-out", _) => ease = Ease::InOut,
+                ("all" | "background" | "background-color" | "opacity" | "transform" | "scale" | "translate" | "rotate", _) => what = word,
+                _ => return Err(format!("“{word}” non può avere una transizione: usa background, opacity, scale, translate o rotate")),
+            }
+        }
+        let motion = Motion { ms: time.ok_or("Manca la durata, per esempio 200ms")?, ease };
+        if matches!(what, "all" | "background" | "background-color") {
+            out.background = motion;
+        }
+        if matches!(what, "all" | "opacity") {
+            out.opacity = motion;
+        }
+        // The three are one value in XAML, so they move together.
+        if !matches!(what, "background" | "background-color" | "opacity") {
+            out.motion = motion;
+        }
+    }
+    Ok(out)
 }
 
 fn pair(s: &str, f: fn(&str) -> Result<f32, String>) -> Result<(f32, Option<f32>), String> {
@@ -491,7 +573,22 @@ mod tests {
     fn transforms_are_one_value() {
         let (p, _) = one("scale: 1.2; rotate: 5deg; translate: 0px -2px", "Grid");
         assert_eq!(p.len(), 1);
-        assert_eq!(p[0].value, Value::Transform(Transform { scale: (1.2, 1.2), translate: (0.0, -2.0), rotate: 5.0 }));
+        assert_eq!(p[0].value, Value::Transform(Transform { scale: (1.2, 1.2), translate: (0.0, -2.0), rotate: 5.0, motion: Motion::default() }));
+    }
+
+    #[test]
+    fn transitions() {
+        let names = |css, ty| one(css, ty).0.into_iter().map(|p| p.name).collect::<Vec<_>>();
+        assert_eq!(names("background: red; transition: 200ms", "Border"), [FADE_BACKGROUND, FADE_OPACITY, "Background", TRANSFORM]);
+        assert_eq!(names("transition: opacity .2s", "Rectangle"), [FADE_OPACITY]);
+        assert_eq!(one("transition: background 0.15s", "Border").0[0].value, Value::Fade(Motion { ms: 150.0, ease: Ease::Out }));
+        let (p, e) = one("scale: 1.1; transition: scale 0.1s linear, opacity 0s", "Border");
+        let Value::Transform(t) = &p[0].value else { panic!() };
+        assert!(e.is_empty() && p.len() == 1 && t.motion == Motion { ms: 100.0, ease: Ease::Linear } && t.scale.0 == 1.1);
+        assert!(names("transition: none", "Border").is_empty());
+        for bad in ["fast", "scale", "width 1s", "1s 1s", "-1s"] {
+            assert_eq!(one(&format!("transition: {bad}"), "Border").1.len(), 1, "{bad}");
+        }
     }
 
     #[test]

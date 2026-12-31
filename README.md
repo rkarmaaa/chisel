@@ -2,19 +2,19 @@
 
 # Chisel
 
-**Personalizza la barra delle applicazioni di Windows 11 e guarda ogni modifica dal vivo.**
+**Restyle the Windows 11 taskbar and Start menu, and watch every change as you make it.**
 
-![Poche righe di CSS cambiano sfondo, pulsanti, app attiva e indicatori della barra](docs/dal-css-alla-barra.gif)
+![A few lines of CSS change the taskbar's background, buttons, active app and indicators](docs/css-to-taskbar.gif)
 
-Chisel non sostituisce la barra: cambia l'aspetto di quella di Windows. Quando lo chiudi, torna com'era.
+Chisel doesn't replace the taskbar. It changes the look of the one Windows draws, and puts it back when you quit.
 
-- **Non serve saper programmare.** Scegli un elemento, cambia i valori, vedi subito il risultato.
-- **Se conosci il CSS, scrivilo.** Il codice è accanto ai campi, con suggerimenti mentre scrivi, e i due restano allineati.
-- **È leggero.** Con l'editor chiuso usa circa 2,5 MB di memoria privata e quasi nessuna CPU.
+- **No code needed.** Choose something, change a value, see it happen.
+- **CSS if you want it.** The code sits beside the fields, with suggestions as you type, and the two stay in step.
+- **Light.** With the editor closed it uses about 2.5 MB of private memory and almost no CPU.
 
-## Provalo
+## Try it
 
-Servono Windows 11 e [Rust](https://rustup.rs) 1.88 o successivo.
+You need Windows 11 and [Rust](https://rustup.rs) 1.88 or later.
 
 ```powershell
 cargo build --release
@@ -24,77 +24,85 @@ cargo build --release
 .\target\release\chisel.exe
 ```
 
-L'editor si apre nel browser.
+The editor opens in your browser. Its interface is in Italian for now.
 
-## Come si usa
+## How it works
 
-![L'editor: a sinistra gli elementi, al centro i campi, a destra il CSS](docs/editor.jpg)
+![The editor: elements on the left, fields in the middle, CSS on the right](docs/editor.jpg)
 
-1. **Scegli cosa cambiare** dall'elenco a sinistra, oppure premi *Seleziona sulla barra* e clicca un punto della barra.
-2. **Cambia i valori** al centro. In alto trovi gli stati, per esempio l'app attiva o il mouse sopra.
-3. **Chiudi la scheda** quando hai finito. Lo stile è già salvato e resta attivo.
+1. **Choose what to change** from the list on the left, or press *Seleziona sulla barra* and click the taskbar.
+2. **Change the values** in the middle. The tabs above them are for states, such as the active app or the pointer over it.
+3. **Close the tab** when you are done. Your style is already saved and stays on.
 
-Per riaprire l'editor o sospendere lo stile usa l'icona di Chisel accanto all'orologio.
-Per averlo a ogni accensione, attiva *Avvia con Windows* nelle impostazioni.
+The Start menu closes when you click elsewhere, so the editor draws a live preview of it. You can click that too.
 
-## Temi
+Chisel's icon beside the clock reopens the editor or pauses your style. To have the style at every start of the PC, turn
+on *Avvia con Windows* in the settings.
 
-![I cinque temi inclusi: Vetro, Isole, Aurora, Carta ed Essenziale](docs/temi.png)
+## Themes
 
-Parti da un tema incluso e modificalo. Puoi esportare il tuo in un file `.css` e importare quelli degli altri.
-Le immagini che usi restano sul tuo PC: non vengono incluse nel tema.
+![The five included themes: Vetro, Isole, Aurora, Carta and Essenziale](docs/themes.png)
 
-## Scrivere il CSS
+Start from an included theme, change it and save it among your own. You can keep as many as you like, export them as
+`.css` files and import other people's. Pictures stay on your PC and are not part of the exported file.
+
+## Writing CSS
 
 ```css
-:root { --accento: #3b6cf0; }
+:root { --accent: AccentColor; } /* the color chosen in Windows */
 
 #BackgroundFill { background: #121212; }
-TaskListButton { border-radius: 14px; }
-TaskListButton:active { background: var(--accento); }
+TaskListButton { border-radius: 14px; transition: background 150ms; }
+TaskListButton:active { background: var(--accent); }
 ```
 
-La [guida al CSS](docs/css.md) elenca selettori, stati, unità, proprietà e menu Start.
+The [CSS guide](docs/css.md) lists selectors, states, units, properties and the Start menu.
 
-## Se qualcosa va storto
+## If something goes wrong
 
-- **Vuoi la barra originale:** tasto destro sull'icona di Chisel, poi *Esci e ripristina la barra*. Oppure `chisel stop`.
-- **La barra si riavvia più volte:** Chisel se ne accorge e sospende lo stile da solo.
-- **Un'altra app modifica la barra:** TranslucentTB e alcune mod di Windhawk possono entrare in conflitto con Chisel.
+- **You want the original taskbar:** right-click Chisel's icon, then *Esci e ripristina la barra*. Or run `chisel stop`.
+- **The taskbar keeps restarting:** Chisel notices and pauses your style by itself.
+- **Another app changes the taskbar:** TranslucentTB and some Windhawk mods can conflict with Chisel.
 
-Chisel lavora dentro Esplora risorse. Un aggiornamento di Windows può cambiare gli elementi della barra e rendere
-inefficaci alcune regole.
+Chisel works inside Explorer. A Windows update can change the taskbar's elements and leave some rules without effect.
 
-## Limiti noti
+## Known limits
 
-- L'altezza complessiva della barra resta quella di Windows.
-- I simboli di rete e volume sono caratteri speciali: `font-family` non li cambia.
-- La sfocatura agisce su ciò che sta dietro alla barra, quindi su uno sfondo uniforme non si nota.
-- Gli elementi del menu Start si scelgono dall'elenco, non con il mouse.
+- The overall height of the taskbar stays the one Windows gives it.
+- Network and volume symbols are characters of a special font, so `font-family` doesn't change them.
+- Blur acts on what is behind the taskbar, so over a plain background you won't notice it.
+- The preview of the Start menu shows icons as plain tiles, and no blur.
 
-## Comandi
+## Commands
 
-| Comando | Effetto |
+| Command | Effect |
 |---|---|
-| `chisel` | apre l'editor |
-| `chisel run` | applica lo stile, senza editor |
-| `chisel stop` | chiude Chisel e ripristina la barra |
-| `chisel autostart on` / `off` | attiva o disattiva l'avvio con Windows |
+| `chisel` | opens the editor |
+| `chisel run` | applies the style, without the editor |
+| `chisel stop` | quits Chisel and restores the taskbar |
+| `chisel autostart on` / `off` | starts with Windows, or not |
 
-Lo stile sta in `%USERPROFILE%\.chisel\style.css`. Puoi modificarlo anche con un altro programma: se l'editor è aperto,
-la barra si aggiorna quando salvi. `chisel dev` e `chisel run` accettano un altro file come argomento.
+Your style is in `%USERPROFILE%\.chisel\style.css` and your themes in the `themes` folder beside it. You can edit the
+style with any program: while the editor is open, the taskbar updates when you save. `chisel dev` and `chisel run` take
+another file as an argument.
 
-## Lavorare al codice
+## Working on the code
 
-| Cartella | Contenuto |
+| Folder | Contents |
 |---|---|
-| `crates/core` | lettura del CSS e conversione nelle proprietà di Windows |
-| `crates/tap` | la DLL che applica gli stili dentro la barra e il menu Start |
-| `crates/host` | `chisel.exe`: collegamento, server dell'editor, icona accanto all'orologio |
-| `crates/bindgen` | rigenera i binding di Windows: `cargo run -p chisel-bindgen` |
-| `ui` | l'editor: HTML, CSS e JavaScript senza framework; il pannello CSS usa [CodeMirror](https://codemirror.net) (licenza MIT) |
-| `design` | logo, icone di prova e una palette scura (`palette-scura.css`) |
+| `crates/core` | reads the CSS and turns it into Windows' own properties |
+| `crates/tap` | the DLL that applies styles inside the taskbar and the Start menu |
+| `crates/host` | `chisel.exe`: connection, editor server, icon beside the clock |
+| `crates/bindgen` | regenerates the Windows bindings: `cargo run -p chisel-bindgen` |
+| `ui` | the editor: HTML, CSS and JavaScript without a framework |
+| `design` | logo, trial icons and a sample theme (`grafite.css`) |
 
-`cargo build --profile fast` compila in fretta e legge `ui/` dal disco: per vedere una modifica basta ricaricare la pagina.
-CodeMirror è già pronto in `ui/codemirror.js`; per aggiornarlo, in `ui/codemirror`: `npm ci` e `npm run build`.
-I test sono `cargo test` e, dentro `ui`, `node --test`. Prima di cambiare l'interfaccia leggi [DESIGN.md](DESIGN.md).
+`cargo build --profile fast` builds quickly and reads `ui/` from disk: reload the page to see a change.
+The code panel uses [CodeMirror](https://codemirror.net) and [Prettier](https://prettier.io), already bundled in `ui`.
+To update them, run `npm ci` and `npm run build` in `ui/codemirror`.
+Tests are `cargo test` and, inside `ui`, `node --test`. Read [DESIGN.md](DESIGN.md) before changing the interface.
+
+## License
+
+[MIT](LICENSE), © 2026 [rkarmaaa](https://github.com/rkarmaaa), who created Chisel and publishes it here. You can use, change
+and share it, as long as you keep this notice. CodeMirror and Prettier are under their own MIT licenses, in `ui/codemirror`.

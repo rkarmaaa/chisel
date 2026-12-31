@@ -1,12 +1,14 @@
 //! Chisel: live, CSS-like styling for the Windows 11 taskbar.
 #![windows_subsystem = "windows"] // No console window; output still reaches a terminal.
 
+mod accent;
 #[allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code, clippy::all)]
 mod bindings;
 mod link;
 mod server;
 mod startup;
 mod tap;
+mod themes;
 mod tray;
 
 use std::path::PathBuf;
@@ -132,10 +134,17 @@ fn run(args: &[String]) -> Result<(), String> {
             hold(&start_menu, apply, "Il menu Start si è chiuso due volte di fila, quindi ho sospeso il tuo stile.");
         });
     }
+    let style = file.clone();
     let custom = args.first().map(|_| file);
     let resume = apply.clone();
     tray::start(move |c| match c {
         tray::Command::Pause => resume(),
+        // A style without the accent color has nothing to change.
+        tray::Command::Accent => {
+            if std::fs::read_to_string(&style).is_ok_and(|css| accent::is_used(&css)) {
+                resume();
+            }
+        }
         // The editor asks this process to leave once it is up.
         tray::Command::Edit => {
             let mut editor = std::process::Command::new(std::env::current_exe().unwrap_or_default());

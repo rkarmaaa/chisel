@@ -60,7 +60,7 @@ Draw them in `ui/icons.js` on a 24px grid, stroke 1.7, round ends, no fill. Show
 
 ## Words
 
-- The interface, errors and README are in Italian. Code, comments and this file are in English.
+- The interface and its errors are in Italian. README, docs, code, comments and this file are in English.
 - Capital first letter everywhere, **except the names of fields** (`angoli`, `spessore`) and fill choices, in lowercase.
 - Short and plain, with "tu". Say what happened and what to do: "Non trovo l'immagine C:/foto.png".
 - Name things as people see them ("Pulsanti delle app"), not as Windows does (`TaskListButton`).
@@ -70,9 +70,13 @@ Draw them in `ui/icons.js` on a 24px grid, stroke 1.7, round ends, no fill. Show
 - A value that is set turns `--text` and `--accent`; one that comes from Windows or from "Sempre" stays `--faint`.
 - Choose the unit that makes sense first: `%` for what fills its window, `px` for corners and borders, `%` for opacity.
   Changing the unit converts the value, so nothing moves.
-- Arrow keys change a number: Shift ×10, Alt ×0.1. Clicking a field selects all of it. An empty field removes the value.
-- Clicking a field's name offers variables, making one, and removing the value.
+- Arrow keys, and the wheel once the field is clicked, change a number: Shift ×10, Alt ×0.1. Clicking a field selects all of it. An empty field removes the value.
+- Every color has its opacity beside it.
+- Clicking a field's name offers variables, Windows' accent color, finding the value in the code, and removing it.
 - Every change can be undone with Ctrl+Z, in the fields and in the code: there is a single history, in `app.js`.
+- Global variables are grouped by type: Windows' accent first and always there, then colors, sizes, times, text, custom.
+- A reload brings back the same element, state, panels, scroll and undo history, and no change is ever lost.
+- A theme is a file of the user's. Nothing replaces a style that isn't saved in one without asking.
 - Everything works from the keyboard, with a visible focus, in light and dark, and down to 375px wide.
 
 ## Adding things
@@ -85,6 +89,9 @@ Selectors for the Start menu begin with `StartMenu`.
 `PROPERTIES` (`ui/code.js`) and list it in `docs/css.md`.
 
 **A state:** `State` in `crates/core/src/css.rs`, `STATES` in `ui/catalog.js`, `docs/css.md`.
+
+**An included theme:** `ui/themes.js`. All share one set of rules and differ in their variables. One rule per element:
+the fields show the last one. Try it on the bar and in the Start menu.
 
 **A file for the page:** also list it in `ASSETS` (`crates/host/src/server.rs`), or the final program won't serve it.
 
@@ -101,6 +108,17 @@ Selectors for the Start menu begin with `StartMenu`.
 - `RenderTransform` fails on text that Windows animates: offer margins there.
 - Windows draws nothing for a picture it can't find and doesn't say so. Check and report it.
 - Choosing a tab must not depend on the value it is about to change, or it jumps back.
+
+- Text in the page comes from Windows and from files: use `textContent`, never `innerHTML`.
+- The Start menu closes when the editor gets a click, and isn't redrawn while closed. `scene.rs` reads its elements and
+  `ui/preview.js` draws them. A picture taken with `RenderTargetBitmap` never arrives while it is closed.
+- XAML's own opacity transition is ignored by the taskbar, so Chisel animates opacity itself (`fade_opacity`).
+- Prettier turns property names to lowercase, which breaks XAML's own. `ui/format.js` shields them.
+
+## Privacy
+
+The repository is public. Screenshots must not show the user's name, files, pinned apps or Start menu, and nothing in
+the code or in a commit may contain their e-mail address or the path of their folder.
 
 ## Before you finish
 

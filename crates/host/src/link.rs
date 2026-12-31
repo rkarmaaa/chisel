@@ -1,5 +1,6 @@
 //! A connection to the taskbar or the Start menu that outlives their restarts.
 
+use crate::accent;
 use crate::tap::{self, ConnectError, Target};
 use serde_json::json;
 use std::sync::mpsc::{Sender, channel};
@@ -21,7 +22,7 @@ impl Link {
     }
 
     pub fn send_css(&self, css: &str) -> bool {
-        self.send(json!({ "t": "css", "text": css, "start": self.target == Target::Start }).to_string())
+        self.send(json!({ "t": "css", "text": accent::fill(css, &accent::read()), "start": self.target == Target::Start }).to_string())
     }
 
     /// Connects, then passes on what the other side says until it goes away.

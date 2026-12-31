@@ -39,22 +39,22 @@
     <div class="head">
       <div><h2>Variabili globali</h2><p>Un valore solo, usato in più punti: lo cambi qui e cambia ovunque.</p></div>
     </div>
-    <div class="add"><span>Aggiungi</span>
-      <button data-new="color" data-icon="drop">Colore</button>
-      <button data-new="size" data-icon="size">Misura</button>
-      <button data-new="text" data-icon="text">Testo</button>
-    </div>
-    <ul id="var-list"></ul>
+    <div id="var-list"></div>
     <p id="var-help">Per usarne una clicca il nome di un campo, oppure scrivi <code>--</code> nel CSS.</p>
   </section>
 
   <section id="look" aria-label="Aspetto">
     <div class="head">
       <div><h2 id="name"></h2><p id="count"></p></div>
+      <button id="find" data-icon="code" title="Va al valore del campo che hai cliccato, o al selettore">Trova nel CSS</button>
       <button id="reset" data-icon="trash">Azzera</button>
     </div>
     <p id="only" hidden><span></span><button id="all">Torna a tutti</button></p>
     <div id="states" role="group" aria-label="Stato"></div>
+    <details id="preview" open hidden>
+      <summary>Anteprima dal vivo <small>il vero menu si aggiorna insieme. Clicca un punto per modificarlo.</small></summary>
+      <div id="scene"></div>
+    </details>
     <div id="controls"></div>
     <details id="single">
       <summary>Una sola app</summary>
@@ -77,6 +77,7 @@
     <footer>
       <span id="file"></span>
       <span id="caret"></span>
+      <button id="format" title="Formatta il CSS con Prettier (Ctrl+S)">Formatta</button>
       <button id="indent" title="Rientro"></button>
       <span id="size" title="Dimensione del file"></span>
     </footer>
@@ -85,20 +86,39 @@
 
 <div id="themes" popover>
   <h2>Temi</h2>
-  <p>Un tema sostituisce lo stile attuale. Puoi sempre annullare.</p>
-  <div id="cards"></div>
+  <div id="current">
+    <p><b id="current-name"></b> <span id="current-state"></span></p>
+    <span class="space"></span>
+    <button id="update" data-icon="save">Aggiorna</button>
+    <button id="save-new" data-icon="plus">Salva come nuovo</button>
+  </div>
+  <form id="naming" hidden>
+    <input id="theme-name" aria-label="Nome del tema" autocomplete="off" spellcheck="false" maxlength="60">
+    <button class="primary">Salva</button>
+    <button type="button" id="naming-stop">Annulla</button>
+  </form>
+  <div id="leaving" hidden>
+    <p></p>
+    <button id="leave-save" class="primary">Salva e cambia</button>
+    <button id="leave">Cambia senza salvare</button>
+    <button id="stay">Annulla</button>
+  </div>
+  <h3>I tuoi temi</h3>
+  <div id="own" class="cards"></div>
+  <h3>Inclusi</h3>
+  <div id="included" class="cards"></div>
   <div class="actions">
     <button id="import" data-icon="import">Importa un tema</button>
     <input id="theme-file" type="file" accept=".css" hidden>
-    <span class="space"></span>
-    <input id="theme-name" placeholder="Nome del tuo tema" aria-label="Nome del tema">
-    <button id="export" class="primary"  data-icon="export">Esporta</button>
+    <button id="export" data-icon="export">Esporta lo stile attuale</button>
   </div>
+  <div id="theme-actions" popover></div>
 </div>
 
 <div id="settings" popover>
   <h2>Impostazioni</h2>
   <label class="switch"><span><b>Avvia con Windows</b><small>Applica il tuo stile all'accensione del PC, senza finestre.</small></span><input id="autostart" type="checkbox" role="switch"></label>
+  <label class="switch"><span><b>Formatta il CSS da solo</b><small>Prettier lo riordina quando premi Ctrl+S o esci dal codice.</small></span><input id="autoformat" type="checkbox" role="switch"></label>
   <p>Puoi chiudere questa scheda quando hai finito: lo stile resta attivo e l'editor si spegne da solo.</p>
   <button id="quit" data-icon="power">Chiudi Chisel e ripristina la barra</button>
 </div>

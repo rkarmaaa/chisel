@@ -1,21 +1,21 @@
-# Guida al CSS di Chisel
+# Chisel's CSS
 
-Tutto quello che puoi scrivere in uno stile. Per iniziare non serve: l'editor lo scrive per te.
+Everything you can write in a style. You don't need it to begin: the editor writes it for you.
 
-## Selettori
+## Selectors
 
-| Forma | Significato |
+| Form | Meaning |
 |---|---|
-| `TaskListButton` | tipo dell'elemento, senza namespace |
-| `#BackgroundFill` | nome dell'elemento |
-| `[title*="Chrome"]` | nome accessibile; valgono anche `=`, `^=`, `$=` |
-| `A B`, `A > B`, `A, B`, `:nth-child(2)` | come in CSS |
-| `TaskListButton:active` | solo in uno stato; vedi sotto |
+| `TaskListButton` | an element's type, without its namespace |
+| `#BackgroundFill` | an element's name |
+| `[title*="Chrome"]` | its accessible name; `=`, `^=` and `$=` work too |
+| `A B`, `A > B`, `A, B`, `:nth-child(2)` | as in CSS |
+| `TaskListButton:active` | only in one state, see below |
 
-### Stati
+### States
 
-`:active` (app in primo piano, o pulsante con il pannello aperto), `:hover`, `:pressed`, `:running`, `:closed`,
-`:attention`, `:error`, `:paused`, `:completed`. Valgono anche per le parti di un pulsante: `#RunningIndicator:active`.
+`:active` (the app in front, or a button whose panel is open), `:hover`, `:pressed`, `:running`, `:closed`,
+`:attention`, `:error`, `:paused`, `:completed`. They also work on the parts of a button: `#RunningIndicator:active`.
 
 ```css
 TaskListButton { background: none; }
@@ -23,9 +23,9 @@ TaskListButton:active { background: #3b6cf0; }
 TaskListButton:closed #Icon { opacity: .5; }
 ```
 
-### Menu Start
+### Start menu
 
-Le regole che iniziano con `StartMenu` valgono solo per il menu Start, tutte le altre solo per la barra.
+Rules that begin with `StartMenu` apply to the Start menu only, all others to the taskbar only.
 
 ```css
 StartMenu { color: #ffd27a; }
@@ -33,27 +33,45 @@ StartMenu #AcrylicBorder { background: #111111dd; border-radius: 24px; }
 StartMenu #PinnedList GridViewItem:hover #ContentBorder { background: #ffffff22; }
 ```
 
-Chisel si collega al menu Start solo se lo stile lo usa. Il selettore a mouse funziona sulla barra; per il menu Start
-gli elementi si scelgono dall'elenco.
+Chisel connects to the Start menu only if the style mentions it.
 
-### Unità
+## Values
 
-Le lunghezze accettano `px`, `%`, `em`, `vw` e `vh` (anche `rem`, `svw`, `lvw`, `dvw` e simili), gli angoli `deg`,
-`turn` e `rad`. `%` è relativo all'elemento che contiene, tranne per `border-radius` e `translate`, relativi
-all'elemento stesso. `vw` e `vh` sono la finestra della barra: 100vh è l'altezza della barra, non dello schermo.
+**Lengths** take `px`, `%`, `em`, `vw` and `vh` (also `rem`, `svw`, `lvw`, `dvw` and the like), angles `deg`, `turn` and
+`rad`. `%` is relative to the containing element, except in `border-radius` and `translate`, where it is relative to the
+element itself. `vw` and `vh` are the taskbar's window: 100vh is the height of the taskbar, not of the screen.
 
-## Proprietà
+**Colors** can be written in any usual form: `#3b6cf0`, `#3b6cf080` with transparency, `rgb()`, `hsl()` or a name.
+`AccentColor` is the color chosen in Windows' settings, and follows it when it changes. Its shades are
+`AccentColorLight1` to `3` and `AccentColorDark1` to `3`. On dark surfaces Windows itself uses `AccentColorLight2`.
 
-- **Sfondo:** `background` (colore, `linear-gradient()`, `url()`), `backdrop-filter` (`blur()`, `saturate()`), `grain` da 0 a 1
-- **Bordo:** `border`, `border-color`, `border-width`, `border-radius`
-- **Testo:** `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `letter-spacing`, `text-align`
-- **Misure:** `width`, `height`, `min-*`, `max-*`, `margin`, `padding`, `gap`
-- **Aspetto:** `opacity`, `display`, `visibility`, `scale`, `translate`, `rotate`
-- **Immagini e contenuto:** `icon: url("C:/icone/app.png")`, `content: "testo"`
-- **XAML:** qualsiasi proprietà scritta con la maiuscola, per esempio `HorizontalAlignment: Center`
+**Variables** are declared in `:root { --name: value }` and used with `var(--name)`.
 
-Sfondo, bordo e angoli scritti su un pulsante valgono anche quando è attivo o sotto il puntatore.
-Le proprietà del testo si ereditano: `SystemTrayFrame { color: white; }` colora tutta l'area di notifica.
+## Properties
 
-Le variabili si dichiarano in `:root { --nome: valore }` e si usano con `var(--nome)`. L'editor le raccoglie in
-“Variabili globali” e le suggerisce mentre scrivi `--` in un valore.
+- **Background:** `background` (color, `linear-gradient()`, `url()`), `backdrop-filter` (`blur()`, `saturate()`), `grain` from 0 to 1
+- **Border:** `border`, `border-color`, `border-width`, `border-radius`
+- **Text:** `color`, `font-family`, `font-size`, `font-weight`, `font-style`, `letter-spacing`, `text-align`
+- **Size and space:** `width`, `height`, `min-*`, `max-*`, `margin`, `padding`, `gap`
+- **Look:** `opacity`, `display`, `visibility`, `scale`, `translate`, `rotate`
+- **Transition:** `transition`, see below
+- **Pictures and content:** `icon: url("C:/icons/app.png")`, `content: "text"`
+- **XAML:** any property written with a capital, for example `HorizontalAlignment: Center`
+
+Background, border and corners given to a button also hold while it is active or under the pointer.
+Text properties are inherited: `SystemTrayFrame { color: white; }` colors the whole notification area.
+
+### Transitions
+
+`transition: 150ms` makes changes gradual when an element goes from one state to another.
+
+```css
+TaskListButton { transition: background 150ms, scale 200ms ease-out; }
+TaskListButton:hover { background: #ffffff14; scale: 1.05; }
+```
+
+- **What:** `background`, `opacity`, `scale`, `translate`, `rotate`, or all of them if you name none. The last three move
+  together, with one duration.
+- **How long:** in `ms` or `s`. There are no delays.
+- **Curve:** `ease-out` (the usual one), `ease-in`, `ease-in-out` or `linear`. Backgrounds always change at an even pace,
+  and only from one plain color to another.
