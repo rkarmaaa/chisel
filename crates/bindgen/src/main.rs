@@ -41,7 +41,7 @@ const TAP: &[&str] = &[
     "Windows.UI.Xaml.Controls.StackPanel",
     "Windows.UI.Xaml.Controls.IStackPanel4",
     "Windows.UI.Xaml.Controls.Orientation",
-    "Windows.UI.Xaml.Controls.Control",
+    "Windows.UI.Xaml.Controls.IControl",
     "Windows.UI.Xaml.Media.Animation.Storyboard",
     "Windows.UI.Xaml.Media.Animation.Timeline",
     "Windows.UI.Xaml.Media.Animation.TimelineCollection",

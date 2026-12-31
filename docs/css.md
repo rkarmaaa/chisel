@@ -79,7 +79,7 @@ StartMenu #SearchIconOn, StartMenu #SearchIconOff { icon: symbol(spark, AccentCo
 With no background at all (`background: none`) the strip goes away: `#AcrylicOverlay` then stops lightening what is below it,
 unless it has a background of its own.
 
-What you give to the search box, its icon, its text and the strip also holds while you type and see the results, which
+What you give to the background of the menu, the search box, its icon, its text and the strip also holds while you type and see the results, which
 Windows shows in another window. There only the style of the box itself applies, not its states.
 
 `display: none` takes a part away with the room it had: `#SearchArea`, `#PinnedList`, `#TopLevelSuggestionsRoot`,

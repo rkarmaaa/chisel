@@ -1,5 +1,6 @@
 // Line icons on a 24-unit grid.
 const PATHS = {
+  home: '<path d="M4 11 12 4l8 7v8.500a1 1 0 0 1-1 1h-4.500v-6h-5v6H5a1 1 0 0 1-1-1z"/>',
   bar: '<rect x="2" y="13" width="20" height="7" rx="2.500"/><path d="M6 16.500h.01M10 16.500h.01M14 16.500h.01"/><path d="M4 9V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v3"/>',
   line: '<path d="M3 8h18"/><path d="M5 13h14v6H5z" opacity=".45"/>',
   app: '<rect x="4" y="4" width="16" height="16" rx="4.500"/><path d="M9 12h6M12 9v6"/>',

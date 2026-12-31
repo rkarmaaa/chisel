@@ -200,10 +200,10 @@ struct Marks {
 }
 
 /// Hears of the changes of one property, until it is dropped.
-struct Listener(IDependencyObject2, DependencyProperty, i64);
+pub struct Listener(IDependencyObject2, DependencyProperty, i64);
 
 impl Listener {
-    fn new(e: &impl Interface, property: windows_core::Result<DependencyProperty>, then: impl Fn() + Send + Sync + 'static) -> Option<Self> {
+    pub fn new(e: &impl Interface, property: windows_core::Result<DependencyProperty>, then: impl Fn() + Send + Sync + 'static) -> Option<Self> {
         let e: IDependencyObject2 = e.cast().ok()?;
         let property = property.ok()?;
         let token = e.RegisterPropertyChangedCallback(&property, &DependencyPropertyChangedCallback::new(move |_, _| then())).ok()?;
@@ -362,6 +362,8 @@ pub struct State {
     start_menu: bool,
     /// The window with the results of a search.
     search: bool,
+    /// What keeps the search box from being moved.
+    pub still: Option<[Option<Listener>; 3]>,
     /// The rows of the two strips of the Start menu, by number, with the height Windows gives them.
     rows: HashMap<u32, (RowDefinition, GridLength)>,
     /// The same for every part of every folder, so worked out once for each pass.
@@ -458,6 +460,7 @@ impl State {
             added: HashMap::new(),
             start_menu: false,
             search: false,
+            still: None,
             rows: HashMap::new(),
             folders: None,
             natural: HashMap::new(),
@@ -622,7 +625,18 @@ impl State {
         let e: FrameworkElement = self.element(h)?;
         let size = Rect { x: 0.0, y: 0.0, width: e.ActualWidth().ok()? as f32, height: e.ActualHeight().ok()? as f32 };
         let ui: UIElement = e.cast().ok()?;
-        ui.TransformToVisual(None).ok()?.TransformBounds(size).ok()
+        ui.TransformToVisual(None).ok()?.TransformBounds(Rect { x: self.indent(h, size.width).unwrap_or(0.0), ..size }).ok()
+    }
+
+    /// How far into its room a text begins: XAML says how wide its letters are, but not that they lie at the other end.
+    fn indent(&self, h: Handle, width: f32) -> Option<f32> {
+        let text: TextBlock = self.element(h)?;
+        let free = text.cast::<UIElement>().ok()?.RenderSize().ok()?.width - width;
+        match text.TextAlignment().ok()? {
+            TextAlignment::Right => Some(free.max(0.0)),
+            TextAlignment::Center => Some(free.max(0.0) / 2.0),
+            _ => None,
+        }
     }
 
     pub fn root_of(&self, mut h: Handle) -> Handle {
@@ -972,9 +986,8 @@ impl State {
 
     /// The strip is only seen because Windows lightens everything below it. So whoever wants no strip wants that to go
     /// too, and the whole menu gets the one background it was given.
-    fn no_strip(&self) -> Option<[Decl; 2]> {
-        let area = *self.nodes.iter().find(|(_, n)| &*n.name == SEARCH_AREA)?.0;
-        let own = self.sheet.cascade(&View(self, area, States::Current)).into_iter().rfind(|d| d.name.starts_with("background"))?;
+    pub fn no_strip(&self, area: &[&Decl]) -> Option<[Decl; 2]> {
+        let own = area.iter().rfind(|d| d.name.starts_with("background"))?;
         let make = |name: &str, value: &str| Decl { name: name.into(), value: value.into(), line: own.line, important: false };
         map::is_clear(&own.value).then(|| [make("background", "transparent"), make("border-width", "0px")])
     }
@@ -1332,7 +1345,7 @@ impl State {
     fn tall(&self, content: Handle) -> f32 {
         let parts = self.children(content).iter().filter_map(|c| self.element::<UIElement>(*c)?.DesiredSize().ok()).map(|s| s.height);
         // What the list keeps free after the last one.
-        let after = self.named("AllAppsGrid").and_then(|g| self.element::<Control>(g)?.Padding().ok()).map_or(10.0, |p| p.top + p.bottom);
+        let after = self.named("AllAppsGrid").and_then(|g| self.element::<IControl>(g)?.Padding().ok()).map_or(10.0, |p| p.top + p.bottom);
         let sum = parts.sum::<f32>();
         if sum > 0.0 { sum + after as f32 } else { 0.0 }
     }
@@ -1716,7 +1729,8 @@ impl State {
                         usual.extend(self.corners_of("AcrylicBorder", &*node.name == SEARCH_AREA));
                     }
                     if &*node.name == "AcrylicOverlay" {
-                        usual.extend(self.no_strip().into_iter().flatten());
+                        let area = self.named(SEARCH_AREA).map(|a| self.sheet.cascade(&View(self, a, States::Current)));
+                        usual.extend(self.no_strip(&area.unwrap_or_default()).into_iter().flatten());
                     }
                     if &*node.name == "HoverFlyoutBackground" {
                         usual.extend(self.bar_line());
@@ -1822,11 +1836,14 @@ impl State {
         }
         let held: &[&'static str] = match self.name_of(h) {
             MARK => &["Width"],
-            "MainMenu" if self.start_menu => &["Width"],
-            "FrameRoot" if self.start_menu => &["MaxHeight"],
-            "MaxHeightEnforcer" if self.start_menu => &["Height"],
+            "MainMenu" => &["Width"],
+            "FrameRoot" => &["MaxHeight"],
+            "MaxHeightEnforcer" => &["Height"],
             _ => &[],
         };
+        if self.search && self.name_of(h) == "SearchBoxControl" {
+            self.keep_still(h);
+        }
         for name in held {
             if self.applied(h, name).is_some() {
                 self.hold(h, name);

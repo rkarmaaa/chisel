@@ -1,10 +1,12 @@
-import { appName, CATALOG, KINDS_LIST, matches, SECTIONS, short, STATES, withState } from './catalog.js';
+import { appName, CATALOG, KINDS_LIST, matches, short, STATES, withState } from './catalog.js';
 import { codeEditor } from './code.js';
 import { formatStyle } from './format.js';
 import { icon } from './icons.js';
-import { accents, bezier, countUses, dropEmpty, filterPart, force, forced, indentOf, locate, normalize, pieces, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables, timing, useTiming, withBorder, withFilter, words } from './sheet.js';
+import { accents, bezier, countUses, filterPart, force, forced, indentOf, locate, normalize, pieces, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables, timing, useTiming, withBorder, withFilter, words } from './sheet.js';
 import { AROUND, drawPreview, fitPreview } from './preview.js';
 import { drawAppPreview } from './app-preview.js';
+import { BACKDROPS } from './backdrops.js';
+import { BAR_PARTS, EFFECTS, hides as hidesIn, isOn, showPart, START_PARTS, turn } from './home.js';
 import { four, measures } from './box.js';
 import { readSymbol, SYMBOLS, symbolSvg } from './symbols.js';
 import { themeMenu } from './theme-menu.js';
@@ -16,12 +18,15 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 document.querySelectorAll('[data-icon]').forEach((b) => b.prepend(icon(b.dataset.icon)));
+document.querySelectorAll('summary').forEach((s) => s.prepend(icon('next')));
 
 let text = '';
 let themes = null; // the menu of themes, once it is ready
 let connected = false;
 let nodes = []; // { h, ty, id, title, r, path }
 let kind = null; // what is being styled
+let page = 'look'; // or `vars`, or `home`
+const syncHome = []; // bring the ticks of the first page up to date
 let app = null; // set while styling a single app
 let state = null; // set while styling one state, such as `active`
 let props = [];
@@ -67,6 +72,7 @@ const on = {
     if (about.version && about.version !== m.update.version) return location.reload();
     drawUpdate(m.update);
     $('file').textContent = m.file;
+    $('file').title = `Mostra in Esplora file: ${m.file}`;
     $('autostart').checked = m.autostart;
     comeBack(m.text);
   },
@@ -183,6 +189,7 @@ function replaceText(next, remember = true, own = false) {
   $('redo').disabled = !future.length;
   if (remember) pushCss();
   drawVariables();
+  syncHome.forEach((f) => f());
   syncControls();
   drawStyled();
   drawApp();
@@ -191,7 +198,7 @@ function replaceText(next, remember = true, own = false) {
 
 // ---- Surviving a reload ----------------------------------------------------------------------
 
-const PANES = ['look', 'vars', 'side'];
+const PANES = ['look', 'vars', 'home', 'side'];
 let kept = JSON.parse(sessionStorage.page ?? 'null');
 let scrolls = kept?.view.scrolls;
 
@@ -204,7 +211,7 @@ addEventListener('pagehide', () => {
     code: code.where(),
     view: {
       sel: kind?.sel, app, state,
-      vars: !$('vars').hidden,
+      page,
       code: !document.body.classList.contains('no-code'),
       menu: ['themes', 'settings'].find((id) => $(id).matches(':popover-open')),
       scrolls: PANES.map((id) => $(id).scrollTop),
@@ -241,23 +248,23 @@ function openView() {
   const v = view ?? {};
   view = null;
   const k = v.sel && (known().find((k) => k.sel === v.sel) ?? custom(v.sel, ''));
-  choose(k || CATALOG[0][1][0], k ? v.app : null, k ? v.state : null, !!k && v.vars);
+  choose(k || CATALOG[0][1][0], k ? v.app : null, k ? v.state : null, k ? v.page : 'home');
   if (!k) return;
   showCode(v.code);
   if (v.menu) $(v.menu).showPopover();
   scrollBack();
 }
-/** What the browser goes back and forward through: each element, and the variables. A state or a single app is no step of its own. */
+/** What the browser goes back and forward through: each element, and the other pages. A state or a single app is no step of its own. */
 function visit() {
-  const here = { sel: kind.sel, app, state, vars: !$('vars').hidden };
+  const here = { sel: kind.sel, app, state, page };
   const last = history.state;
-  const same = !last || (last.vars === here.vars && (here.vars || last.sel === here.sel));
+  const same = !last || (last.page === page && (page !== 'look' || last.sel === here.sel));
   history[same ? 'replaceState' : 'pushState'](here, '');
 }
 addEventListener('popstate', ({ state: to }) => {
   if (!to || !kind) return;
   const k = known().find((k) => k.sel === to.sel) ?? custom(to.sel, short(find(to.sel)[0]?.ty ?? ''));
-  choose(k, to.app, to.state, to.vars);
+  choose(k, to.app, to.state, to.page);
 });
 
 /** Again once the fields that depend on the element are there, which makes the page longer. */
@@ -361,6 +368,7 @@ async function tidy(asked) {
   }
 }
 $('format').onclick = () => tidy(true);
+$('file').onclick = async () => (await post('/reveal'))?.ok || toast('Non riesco ad aprire la cartella');
 
 $('indent').append('', icon('caret'));
 $('indent').onclick = () => {
@@ -436,10 +444,7 @@ const visible = (list) => list.filter((n) => n.r?.[2] > 0);
 const highlight = (list) => send({ t: 'highlight', hs: visible(list).filter((n) => !n.start).map((n) => n.h) });
 
 /** Whether the style takes what this selector names off the screen. */
-const hides = (sel) => {
-  const own = values(text, sel);
-  return own.display === 'none' || own.visibility === 'hidden';
-};
+const hides = (sel) => hidesIn(text, sel);
 
 /** Hidden by the style, on its own or with something it is in. It stays listed, or nobody could bring it back. */
 function hiddenKinds() {
@@ -561,7 +566,7 @@ function drawStyled() {
     b.classList.toggle('off', off);
     b.title = off ? 'Nascosto' : '';
     b.classList.toggle('styled', styled.some((s) => s === b.dataset.sel || (b.dataset.sel.startsWith('TaskListButton') && plain(s) === b.dataset.sel) || plain(s) === b.dataset.sel));
-    b.ariaCurrent = String($('vars').hidden && b.dataset.sel === kind?.sel);
+    b.ariaCurrent = String(page === 'look' && b.dataset.sel === kind?.sel);
   }
 }
 
@@ -584,12 +589,12 @@ const selectorFor = (state) => withState(app ? kind.sel.replace('TaskListButton'
 const selector = () => selectorFor(state);
 const example = () => visible(find(kind?.sel ?? ''))[0] ?? find(kind?.sel ?? '')[0];
 
-function choose(k, only = null, when = null, vars = false) {
+function choose(k, only = null, when = null, page = 'look') {
   kind = k;
   app = only;
   state = when;
   touched = null;
-  showVariables(vars);
+  showPage(page);
   props = [];
   $('look').scrollTop = 0;
   drawHead();
@@ -695,6 +700,18 @@ function markScene() {
   layer.replaceChildren(...marks);
 }
 $('preview').ontoggle = askScene;
+function useBackdrop(name) {
+  localStorage.backdrop = name;
+  document.body.style.setProperty('--wall', BACKDROPS[name][1]);
+  for (const b of $('backdrops').children) b.ariaPressed = String(b.dataset.name === name);
+}
+$('backdrops').append(...Object.entries(BACKDROPS).map(([name, [label, picture]]) => {
+  const b = el('button', { title: label, ariaLabel: label, onclick: () => useBackdrop(name) });
+  b.dataset.name = name;
+  b.style.backgroundImage = picture;
+  return b;
+}));
+useBackdrop(localStorage.backdrop in BACKDROPS ? localStorage.backdrop : 'hills');
 const realSize = () => $('real').ariaPressed === 'true';
 const fitScene = () => sceneFrame() && $('scene').firstChild && fitPreview($('scene'), drawnFrame(), realSize());
 $('real').ariaPressed = String(localStorage.realSize === 'on');
@@ -800,12 +817,15 @@ $('reset').onclick = () => {
 
 // ---- Controls ------------------------------------------------------------------------------
 
+const fourSides = (name, more) => [['Sopra', 'up'], ['Destra', 'right'], ['Sotto', 'down'], ['Sinistra', 'left']].map(([label, sign], at) => (
+  { name, label, icon: sign, kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at, from: [name[0].toUpperCase() + name.slice(1)], ...more }));
+const RADIUS = { name: 'border-radius', label: 'Angoli', icon: 'corner', kind: 'range', units: ['px', '%', 'em'], of: 'own', from: ['corners'] };
 const GROUPS = {
   menu: ['Dimensioni', [
     { kind: 'height' },
     { name: 'height', label: 'Altezza', icon: 'tall', kind: 'range', units: ['px', 'vh'], vertical: true, rest: () => sceneFrame()?.[3] ?? 0, when: () => heightNow() === 'fixed' },
-    { name: 'min-height', label: 'Minima', icon: 'down', kind: 'limit', units: ['px', 'vh'], vertical: true, hint: 'nessuna' },
-    { name: 'max-height', label: 'Massima', icon: 'up', kind: 'limit', units: ['px', 'vh'], vertical: true, hint: 'nessuna' },
+    { name: 'min-height', label: 'Minima', icon: 'down', kind: 'limit', units: ['px', 'vh'], vertical: true },
+    { name: 'max-height', label: 'Massima', icon: 'up', kind: 'limit', units: ['px', 'vh'], vertical: true },
     { name: 'width', label: 'Larghezza', icon: 'wide', kind: 'range', units: ['px', 'vw'], rest: () => sceneFrame()?.[2] ?? 0 },
   ]],
   sections: ['Mostra', [{ kind: 'sections' }]],
@@ -816,7 +836,7 @@ const GROUPS = {
     { name: 'grain', label: 'Grana', icon: 'grain', kind: 'range', units: ['%', ''], rest: 0 },
   ]],
   border: ['Bordo', [
-    { name: 'border-radius', label: 'Angoli', icon: 'corner', kind: 'range', units: ['px', '%', 'em'], of: 'own', from: ['corners'] },
+    RADIUS,
     { name: 'border-width', label: 'Spessore', icon: 'weight', kind: 'range', units: ['px', 'em'], from: ['BorderThickness', 'StrokeThickness'] },
     { name: 'border-color', label: 'Colore', icon: 'drop', kind: 'color' },
   ]],
@@ -835,9 +855,7 @@ const GROUPS = {
     { name: 'count', label: 'Uno per finestra', icon: 'copies', kind: 'marks' },
     { name: 'gap', label: 'Distanza', icon: 'wide', kind: 'range', units: ['px', 'em'], rest: 2, when: () => marksNow() },
   ]],
-  corners: ['Bordo', [
-    { name: 'border-radius', label: 'Angoli', icon: 'corner', kind: 'range', units: ['px', '%', 'em'], of: 'own', from: ['corners'] },
-  ]],
+  corners: ['Bordo', [RADIUS]],
   image: ['Immagine', [
     { name: 'icon', label: 'Simbolo', icon: 'spark', kind: 'symbol', only: 'symbols' },
     { name: 'icon', label: 'Colore', icon: 'drop', kind: 'ink', only: 'symbols' },
@@ -848,18 +866,8 @@ const GROUPS = {
     { name: 'width', label: 'Larghezza', icon: 'wide', kind: 'range', units: ['px', '%', 'vw', 'em'], from: ['Width'], drawn: 2 },
     { name: 'height', label: 'Altezza', icon: 'tall', kind: 'range', units: ['px', '%', 'vh', 'em'], from: ['Height'], drawn: 3, vertical: true },
   ]],
-  space: ['Margini', [
-    { name: 'margin', label: 'Sopra', icon: 'up', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 0, min: -100, from: ['Margin'] },
-    { name: 'margin', label: 'Destra', icon: 'right', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 1, min: -100, from: ['Margin'] },
-    { name: 'margin', label: 'Sotto', icon: 'down', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 2, min: -100, from: ['Margin'] },
-    { name: 'margin', label: 'Sinistra', icon: 'left', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 3, min: -100, from: ['Margin'] },
-  ]],
-  padding: ['Padding', [
-    { name: 'padding', label: 'Sopra', icon: 'up', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 0, from: ['Padding'] },
-    { name: 'padding', label: 'Destra', icon: 'right', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 1, from: ['Padding'] },
-    { name: 'padding', label: 'Sotto', icon: 'down', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 2, from: ['Padding'] },
-    { name: 'padding', label: 'Sinistra', icon: 'left', kind: 'part', units: ['px', '%', 'em', 'vw'], count: 4, at: 3, from: ['Padding'] },
-  ]],
+  space: ['Margini', fourSides('margin', { min: -100 })],
+  padding: ['Padding', fourSides('padding')],
   gap: ['Spazio', [
     { name: 'grid-template-columns', label: 'Colonne', icon: 'grid', kind: 'columns', only: 'columns' },
     { name: 'gap', label: 'Tra le colonne', icon: 'wide', kind: 'part', units: ['px', 'em', 'vw'], count: 2, at: 1, usual: 'gap' },
@@ -1337,7 +1345,7 @@ const KINDS = {
   // A least or a most, which most of the time isn't there.
   limit(f, box, id) {
     const show = number(box, { ...f, id, start: () => sceneFrame()?.[3] }, (v) => change(f.name, v));
-    box.querySelector('input').placeholder = f.hint;
+    box.querySelector('input').placeholder = 'nessuna';
     return {
       sync(v) {
         show(measure(v) ? v : null);
@@ -1542,16 +1550,14 @@ function heightEditor() {
   return [tabs];
 }
 
-/** One box for each part of the Start menu. Those without a tick are hidden by a rule of their own. */
 function sectionsEditor() {
-  return SECTIONS.map(([name, sign, all]) => {
-    const input = el('input', { type: 'checkbox', onchange: () => once(() => replaceText(all.reduce((t, sel) => {
-      if (!input.checked) return set(t, sel, 'display', 'none');
-      const own = values(t, sel);
-      const next = own.display === 'none' ? set(t, sel, 'display', null) : t;
-      return dropEmpty(own.visibility === 'hidden' ? set(next, sel, 'visibility', null) : next, sel);
-    }, text))) });
-    live.push(() => (input.checked = !hides(all[0])));
+  return ticks(START_PARTS, live, ...parts);
+}
+/** A tick for each of a list of [name, icon, what it is about]. `sync` gets what brings it up to date. */
+function ticks(list, sync, isOn, change) {
+  return list.map(([name, sign, about]) => {
+    const input = el('input', { type: 'checkbox', onchange: () => once(() => replaceText(change(about, input.checked))) });
+    sync.push(() => (input.checked = isOn(about)));
     return el('label', { className: 'field section' }, input, icon(sign), name);
   });
 }
@@ -1834,18 +1840,37 @@ const swatch = (value) => {
   return s;
 };
 
-function showVariables(on) {
-  $('vars').hidden = !on;
-  $('look').hidden = on;
-  $('vars-open').ariaCurrent = String(on);
-  if (on) document.querySelectorAll('.kind[data-sel]').forEach((b) => (b.ariaCurrent = 'false'));
+function showPage(next) {
+  page = next;
+  for (const id of ['look', 'vars', 'home']) $(id).hidden = id !== page;
+  for (const id of ['vars', 'home']) $(`${id}-open`).ariaCurrent = String(id === page);
+  drawStyled();
   drawVariables();
+  themes?.draw();
 }
-function openVariables() {
-  showVariables(true);
+function openPage(next) {
+  showPage(next);
   visit();
 }
+const openVariables = () => openPage('vars');
 $('vars-open').onclick = openVariables;
+$('home-open').onclick = () => openPage('home');
+
+// ---- The first page
+
+const before = JSON.parse(localStorage.before ?? '{}'); // what the effects took the place of
+const parts = [(sels) => !hides(sels[0]), (sels, on) => showPart(text, sels, on)];
+const effects = [(changes) => isOn(text, changes), (changes, on) => {
+  const next = turn(text, changes, on, before);
+  localStorage.before = JSON.stringify(before);
+  return next;
+}];
+$('home-lines').append(...[['Effetti', EFFECTS, effects], ['Sulla barra', BAR_PARTS, parts], ['In Start', START_PARTS, parts]].map(([title, list, how]) =>
+  el('div', { className: 'line' }, el('h3', { textContent: title }), el('div', { className: 'fields' }, ...ticks(list, syncHome, ...how)))));
+$('home-links').append(...['#BackgroundFill', 'TaskListButton', '#NotificationCenterButton', 'StartMenu'].map((sel) => {
+  const k = KINDS_LIST.find((k) => k.sel === sel);
+  return el('button', { onclick: () => choose(k) }, icon(k.icon), sel === 'StartMenu' ? 'Menu Start' : k.name);
+}));
 
 function freeName(type) {
   const all = variables(text);

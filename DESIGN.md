@@ -83,7 +83,12 @@ Draw them in `ui/icons.js` on a 24px grid, stroke 1.7, round ends, no fill. Show
 - A curve is always shown by its own drawing (`curveIcon`), in the list as in the field.
 - Pointing at the drawing of the Start menu lights up what a click would choose, with its name. It goes by the places of
   the elements (`findTargets`), because many of them draw nothing.
-- An app of the bar is drawn in all its states at once (`ui/app-preview.js`), since the real one is in one at a time. It works
+- The first page (`ui/home.js`) is for who opens Chisel for the first time: themes and a few ticks, in words anyone
+  understands. A tick turned off gives back what the style had before it.
+- What opens and closes in the page is a `<details>`, all with one look: an arrow that turns, a name and a fainter hint.
+- Both previews lie over the same drawing (`ui/backdrops.js`), chosen above the Start menu: SVG of a few hundred bytes with
+  sharp edges and fine detail, or transparency, blur and grain couldn't be judged.
+- An app of the bar is drawn in all its states at once (`ui/app-preview.js`), on a bar with a frame of its own around it, since the real one is in one at a time. It works
   out the style with a cascade of its own, which must follow the one in `css.rs`. A click on a drawing leads to its state.
 - A submenu is opened and closed by our code alone (`popover="manual"`, `openSub` and `closeSub`), and only an item the
   pointer rests on opens it. Left to the browser it closed at the press of its own item.
@@ -142,7 +147,9 @@ except looking for a new version of Chisel (`update.rs`), which the user can tur
   times a second, or the two would go on for ever.
 - The search results are in another program, `SearchHost.exe`, which runs in an AppContainer: it can read our DLL only if
   `ALL APPLICATION PACKAGES` may, and its pipe lives under `LOCAL\`. Its text box animates its own background and padding,
-  so `search.rs` hides those and draws ours.
+  so `search.rs` hides those and draws ours. Each time the window opens Windows also shifts the box to where the field of
+  the Start menu is, counting from the usual place: with a style that adds up twice, so `keep_still` holds it.
+- `ActualWidth` of a text is the width of its letters, which lie at the other end of its room when aligned right (`indent`).
 - XAML draws an SVG only with `RasterizePixelWidth` and `Height` set, and otherwise fails with nothing but “Other”. An SVG
   with its own width and height stays that small, so `symbols::fit` takes them away.
 - The programs an icon stands for are known by name only. The editor asks `pictures.rs` for them, never the tap.

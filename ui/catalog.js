@@ -94,15 +94,6 @@ export const CATALOG = [
     ] },
   ]],
 ];
-/** The parts of the Start menu that can be left out, each with everything that goes with it. */
-export const SECTIONS = [
-  ['Ricerca', 'search', ['StartMenu #SearchArea']],
-  ['App fissate', 'grid', ['StartMenu #PinnedList']],
-  ['Consigliati', 'clock', ['StartMenu #TopLevelSuggestionsRoot']],
-  ['Cartelle', 'folder', ['StartMenu CategoryControl', 'StartMenu #AllListHeading']],
-  ['Barra in basso', 'foot', ['StartMenu #FooterArea']],
-];
-
 /** All of them in one list. Those that hang from another know its name. */
 export const KINDS_LIST = CATALOG.flatMap(([, list]) => list.flatMap((k) => [k, ...(k.kids ?? []).map((kid) => Object.assign(kid, { of: k.name }))]));
 

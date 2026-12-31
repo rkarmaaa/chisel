@@ -25,7 +25,8 @@ The editor opens in your browser. Its interface is in Italian for now.
 
 ![The editor: elements on the left, fields in the middle, CSS on the right](docs/editor.jpg)
 
-1. **Choose what to change** from the list on the left, or press *Seleziona sulla barra* and click the taskbar.
+1. **Start from the dashboard:** apply a theme and tick what you want to see. For anything finer, choose it from the list
+   on the left, or press *Seleziona sulla barra* and click the taskbar.
    To pick something inside the Start menu or the hidden icons, hold Ctrl while you click to open them, then let go.
 2. **Change the values** in the middle. The tabs above them are for states, such as the active app or the pointer over it.
 3. **Close the tab** when you are done. Your style is already saved and stays on.

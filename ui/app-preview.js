@@ -6,7 +6,7 @@ import { resolve, rules, variables, withBorder, words } from './sheet.js';
 import { readSymbol, symbolSvg } from './symbols.js';
 
 /** What there is to see. An app that loads has the bar in place of its mark. */
-export const SCENES = [
+const SCENES = [
   { name: 'Non aperta', states: ['closed'] },
   { name: 'Aperta', states: ['running'] },
   { name: 'Attiva', states: ['active', 'running'] },
@@ -164,7 +164,7 @@ function drawIcon(own, name) {
   return box;
 }
 
-function drawApp(t, { text, app, picture: name, bar, many }) {
+function drawApp(t, { text, app, picture: name, many }) {
   // The second background shows only with two windows, whatever else the app is doing.
   if (many && !t.windows && !t.loading && !t.states.includes('closed')) t = { ...t, windows: 2, states: ['multiple', ...t.states] };
   const colors = usualColors();
@@ -200,10 +200,15 @@ function drawApp(t, { text, app, picture: name, bar, many }) {
     body.append(row);
   }
 
-  const fill = cascade(text, [{ ty: 'Rectangle', id: 'BackgroundFill' }], []);
-  const piece = div('app-bar', '', wear(div('app-fill'), { background: fill.background, 'backdrop-filter': fill['backdrop-filter'], opacity: fill.opacity, display: fill.display }, { background: colors.bar, 'backdrop-filter': 'blur(30px)' }), body);
-  piece.style.height = `${Math.min(96, Math.max(24, bar || 48))}px`;
-  return div('app-tile', '', piece);
+  return div('app-place', '', body);
+}
+
+/** The bar they all stand on, over the same picture as the preview of the Start menu. */
+function drawBar(text) {
+  const { bar, edge } = usualColors();
+  const own = (id) => cascade(text, [{ ty: 'Rectangle', id }], []);
+  const { height, margin, ...fill } = own('BackgroundFill');
+  return div('app-bar', '', wear(div('app-fill'), fill, { background: bar, 'backdrop-filter': 'blur(30px)' }), wear(div('app-line'), own('BackgroundStroke'), { background: edge, height: '1px' }));
 }
 
 /**
@@ -212,11 +217,13 @@ function drawApp(t, { text, app, picture: name, bar, many }) {
  */
 export function drawAppPreview(box, options) {
   const focused = [...box.children].indexOf(document.activeElement);
-  box.replaceChildren(...SCENES.map((t) => {
+  box.style.setProperty('--bar-height', `${Math.min(96, Math.max(24, options.bar || 48))}px`);
+  box.replaceChildren(drawBar(options.text), ...SCENES.map((t, i) => {
     const b = Object.assign(document.createElement('button'), {
       ariaPressed: String(options.isNow(t)),
       onclick: (e) => options.choose(t, e.target.closest('[data-sel]')?.dataset.sel),
     });
+    b.style.gridArea = `1 / ${i + 1}`;
     b.append(drawApp(t, options), div('app-name', '', t.name));
     return b;
   }));

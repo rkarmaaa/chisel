@@ -2,7 +2,8 @@
 //! names, so the rules for the search box of the Start menu are read as if they were in that menu, and given to them.
 
 use crate::bindings::*;
-use crate::engine::{SEARCH_AREA, State};
+use crate::engine::{Listener, SEARCH_AREA, State};
+use crate::ui;
 use chisel_core::css::{self, Decl};
 use chisel_core::map;
 use windows_core::Interface;
@@ -12,6 +13,8 @@ type Path = &'static [(&'static str, &'static str)];
 const FIELD: Path = &[("Grid", "MainMenu"), ("Grid", "MainContent"), ("Grid", ""), ("SearchBoxToggleButton", "SearchBoxToggleButton"), ("Grid", ""), ("Border", "BorderElement")];
 const ICON: Path = &[("Grid", "MainMenu"), ("Grid", "MainContent"), ("Grid", ""), ("SearchBoxToggleButton", "SearchBoxToggleButton"), ("Grid", ""), ("Image", "SearchIconOn")];
 const TEXT: Path = &[("Grid", "MainMenu"), ("Grid", "MainContent"), ("Grid", ""), ("SearchBoxToggleButton", "SearchBoxToggleButton"), ("Grid", ""), ("ContentPresenter", "ContentPresenter"), ("TextBlock", "PlaceholderText")];
+const MENU: Path = &[("Grid", "MainMenu"), ("Border", "AcrylicBorder")];
+const OVERLAY: Path = &[("Grid", "MainMenu"), ("Grid", "MainContent"), ("Border", "AcrylicOverlay")];
 const AREA: Path = &[("Grid", "MainMenu"), ("Grid", "MainContent"), ("Border", SEARCH_AREA)];
 
 /// The icon of the style. Windows' own is an animation, which can't show a picture.
@@ -106,12 +109,22 @@ impl State {
     /// The declarations for an element of the search window, weakest first.
     pub fn search_declarations(&mut self, h: Handle) -> Vec<Decl> {
         let name = self.name_of(h).to_string();
+        // The window has the background of the menu, with the same veil over it.
+        if let "AppBorder" | "LayerBorder" = &*name {
+            let veil = name == "LayerBorder";
+            let mut out = if veil { self.no_strip(&self.sheet.cascade(&Echo(AREA))).into_iter().flatten().collect() } else { vec![] };
+            for d in self.echo(h, if veil { OVERLAY } else { MENU }).into_iter().filter(|d| map::is_box(&d.name)) {
+                css::add(&mut out, d);
+            }
+            return out;
+        }
         if !matches!(&*name, SEARCH_AREA | OWN_ICON | OWN_FIELD | "TaskbarSearchBackground" | "SearchBoxControl" | "SearchTextBox" | "ContentElement" | "PlaceholderTextContentPresenter" | "SearchIconPlayer") {
             return vec![];
         }
         let find = |all: &[Decl], name: &str| all.iter().rfind(|d| d.name == name).cloned();
         let box_ = self.echo(h, FIELD);
         let field = Field::new(find(&box_, "height").as_ref(), find(&box_, "padding").as_ref());
+        let any = box_.first().map(|d| d.line);
         let area = self.echo(h, AREA);
         let around = find(&area, "padding").and_then(|d| Some((map::edges(&d.value)?, d.line)));
         let mut out = vec![];
@@ -124,12 +137,19 @@ impl State {
                 {
                     out.push(Decl { important: true, ..px("opacity", "0".into(), d.line) });
                 }
+                let sized = field.as_ref().map(|f| f.line).or(around.map(|a| a.1));
+                if name == "SearchBoxControl"
+                    && let Some(line) = sized.or(any)
+                {
+                    // Windows shifts it to where the field of the menu was, as if ours were still in the usual place.
+                    out.push(px("translate", "0px 0px".into(), line));
+                }
                 if let Some(([t, r, b, l], line)) = around {
                     // The border of the window is around it.
                     out.push(px("margin", format!("{}px {}px {b}px {}px", t + 1.0, r + 1.0, l + 1.0), line));
                 }
-                if let Some(f) = field {
-                    out.push(px("height", format!("{}px", f.height), f.line));
+                if let Some(line) = sized {
+                    out.push(px("height", format!("{}px", field.map_or(Field::HEIGHT, |f| f.height)), line));
                 }
             }
             "SearchTextBox" => {
@@ -187,6 +207,24 @@ impl State {
                 }
             }
         }
+    }
+
+    /// Keeps the search box where the style has it, as Windows moves it every time the window opens.
+    pub fn keep_still(&mut self, h: Handle) -> Option<()> {
+        self.still = None;
+        self.applied(h, map::TRANSFORM)?;
+        let e: UIElement = self.element(h)?;
+        let moved = |t: &CompositeTransform| t.TranslateX().is_ok_and(|n| n != 0.0) || t.TranslateY().is_ok_and(|n| n != 0.0);
+        let mut now: CompositeTransform = e.RenderTransform().ok()?.cast().ok()?;
+        if moved(&now) {
+            // A new one, because an animation goes on holding the old.
+            now = CompositeTransform::new().ok()?;
+            e.SetRenderTransform(&now).ok()?;
+        }
+        let again = move || _ = ui::post(move |s| _ = s.keep_still(h));
+        let of = |property| Listener::new(&now, property, again);
+        self.still = Some([Listener::new(&e, UIElement::RenderTransformProperty(), again), of(CompositeTransform::TranslateXProperty()), of(CompositeTransform::TranslateYProperty())]);
+        Some(())
     }
 
     fn put_in_search(&mut self, name: &'static str, beside: &str) -> Option<()> {

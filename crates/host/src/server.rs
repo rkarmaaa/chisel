@@ -8,6 +8,7 @@ use crate::{accent, pictures, startup, themes, tray, update};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -24,6 +25,8 @@ const ASSETS: &[(&str, &str, &str)] = assets![
     "app.css" "text/css",
     "app.js" "text/javascript",
     "app-preview.js" "text/javascript",
+    "backdrops.js" "text/javascript",
+    "home.js" "text/javascript",
     "catalog.js" "text/javascript",
     "code.js" "text/javascript",
     "codemirror.js" "text/javascript",
@@ -403,6 +406,11 @@ impl Hub {
                 let done = startup::set(path.ends_with("on"));
                 let ok = done.is_ok();
                 reply(&stream, if ok { "200 OK" } else { "500 Internal Server Error" }, "text/plain", done.err().unwrap_or_default().as_bytes())
+            }
+            // Never a path from the page: only the file being edited.
+            ("POST", "/reveal") if own => {
+                let ok = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", self.options.file.display())).spawn().is_ok();
+                reply(&stream, if ok { "200 OK" } else { "500 Internal Server Error" }, "text/plain", b"")
             }
             ("POST", "/quit") if own => {
                 reply(&stream, "200 OK", "text/plain", b"")?;

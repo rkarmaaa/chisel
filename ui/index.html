@@ -28,6 +28,7 @@
   <nav id="side" aria-label="Elementi della barra">
     <button id="pick" class="primary" aria-pressed="false" title="Ctrl+Shift+C" data-icon="target">Seleziona sulla barra</button>
     <p id="pick-help" hidden>Per aprire un menu tieni premuto <kbd>Ctrl</kbd> mentre clicchi, per esempio su Start o sulla freccia delle icone nascoste. Poi lascia il tasto e scegli.</p>
+    <button id="home-open" class="kind" data-icon="home"><span>Dashboard globale</span></button>
     <button id="vars-open" class="kind" data-icon="braces"><span>Variabili globali</span><small></small></button>
     <div id="kinds"></div>
     <details id="structure">
@@ -37,7 +38,16 @@
     </details>
   </nav>
 
-  <section id="vars" aria-label="Variabili globali" hidden>
+  <section id="home" class="page" aria-label="Dashboard globale" hidden>
+    <div class="head">
+      <div><h2>Dashboard globale</h2><p>Parti da un tema e scegli che cosa vedere. Ogni modifica si vede subito e si annulla con Ctrl+Z.</p></div>
+    </div>
+    <div class="line"><h3>Temi</h3><div class="fields"><div id="home-themes" class="cards"></div><button popovertarget="themes" data-icon="palette">Salva, importa o esporta</button></div></div>
+    <div id="home-lines"></div>
+    <div class="line"><h3>Nel dettaglio</h3><div id="home-links" class="fields"></div></div>
+  </section>
+
+  <section id="vars" class="page" aria-label="Variabili globali" hidden>
     <div class="head">
       <div><h2>Variabili globali</h2><p>Un valore solo, usato in più punti: lo cambi qui e cambia ovunque.</p></div>
     </div>
@@ -45,7 +55,7 @@
     <p id="var-help">Per usarne una clicca il nome di un campo, oppure scrivi <code>--</code> nel CSS.</p>
   </section>
 
-  <section id="look" aria-label="Aspetto">
+  <section id="look" class="page" aria-label="Aspetto">
     <div class="head">
       <div><h2 id="name"></h2><p id="count"></p></div>
       <button id="find" data-icon="code" title="Va al valore del campo che hai cliccato, o al selettore">Trova nel CSS</button>
@@ -54,12 +64,12 @@
     <p id="only" hidden><span></span><button id="all">Torna a tutti</button></p>
     <div id="states" role="group" aria-label="Stato"></div>
     <details id="preview" open hidden>
-      <summary>Anteprima dal vivo <small>il vero menu si aggiorna insieme. Clicca un punto per modificarlo.</small></summary>
-      <button id="real" aria-pressed="false" title="Mostra il menu grande come sullo schermo">Dimensioni reali</button>
+      <summary>Anteprima dal vivo <small>Il vero menu si aggiorna insieme. Clicca un punto per modificarlo.</small></summary>
+      <div class="bar"><span id="backdrops" role="group" aria-label="Sfondo dell'anteprima"></span><button id="real" aria-pressed="false" title="Mostra il menu grande come sullo schermo" data-icon="size">Dimensioni reali</button></div>
       <div id="scene"></div>
     </details>
     <details id="app-preview" open hidden>
-      <summary>Anteprima degli stati <small>clicca uno stato, o un punto dell'app, per modificarlo.</small></summary>
+      <summary>Anteprima degli stati <small>Clicca uno stato, o un punto dell'app, per modificarlo.</small></summary>
       <div id="app-states"></div>
     </details>
     <div id="controls"></div>
@@ -83,7 +93,7 @@
     <div id="css"></div>
     <ul id="problems" aria-label="Problemi"></ul>
     <footer>
-      <span id="file"></span>
+      <button id="file"></button>
       <span id="caret"></span>
       <button id="format" title="Formatta il CSS con Prettier (Ctrl+S)">Formatta</button>
       <button id="indent" title="Rientro"></button>

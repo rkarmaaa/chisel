@@ -34,8 +34,11 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
   }
 
   function draw() {
-    if (!$('themes').matches(':popover-open')) return;
+    const [open, home] = [$('themes').matches(':popover-open'), !$('home').hidden];
+    if (!open && !home) return;
     const { mine, from, saved } = current();
+    if (home) $('home-themes').replaceChildren(...[...own, ...THEMES].map((t) => row(t, t === (mine ?? from), false)));
+    if (!open) return;
     $('current-name').textContent = from?.name ?? 'Stile attuale';
     $('current-state').textContent = !from ? (saved ? 'vuoto' : 'non è tra i tuoi temi') : saved ? 'in uso' : 'modificato, non salvato nel tema';
     $('update').hidden = !mine || saved;
@@ -43,7 +46,7 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
     $('included').replaceChildren(...THEMES.map((t) => row(t, t === from)));
   }
 
-  function row(t, used) {
+  function row(t, used, actions = t.file) {
     const { bar, app, on, r } = look(t.css);
     const strip = el('i');
     strip.style.background = bar;
@@ -55,7 +58,7 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
     const name = el('b', {}, t.name, t.imported ? el('small', {}, 'importato') : null);
     const use = el('button', { className: 'theme', title: `Applica “${t.name}”`, onclick: () => ask(t) }, name, el('span', { className: 'mini' }, strip));
     use.setAttribute('aria-current', String(used));
-    if (!t.file) return el('div', {}, use);
+    if (!actions) return el('div', {}, use);
     const more = el('button', { ariaLabel: `Altro su “${t.name}”`, title: 'Rinomina, aggiorna, esporta, elimina', onclick: () => openActions(t, more) }, icon('more'));
     return el('div', {}, use, more);
   }
@@ -66,6 +69,7 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
     const { saved, from } = current();
     if (saved) return apply(t);
     next = t;
+    $('themes').showPopover();
     $('leaving').firstElementChild.textContent = from ? `Hai modificato “${from.name}” e non l'hai salvato.` : 'Lo stile attuale non è tra i tuoi temi.';
     show('leaving');
     $('leave-save').focus();
@@ -196,7 +200,6 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
     await load();
     const made = await create(t.name, t.css, true);
     if (!made) return;
-    $('themes').showPopover();
     draw();
     ask(made);
   }
@@ -213,10 +216,11 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
   });
 
   $('themes').addEventListener('toggle', (e) => {
-    if (e.target !== $('themes') || e.newState !== 'open') return;
-    show('current');
+    if (e.target !== $('themes')) return;
+    if (e.newState !== 'open') return show('current');
     draw();
     load();
   });
+  load();
   return { draw };
 }

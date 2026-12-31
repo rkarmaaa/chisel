@@ -79,13 +79,8 @@ export function drawPreview(box, roots, frame, real) {
   const page = document.createElement('div');
   const [w, h] = [frame[2] + AROUND * 2, frame[3] + AROUND * 2];
   page.style.cssText = `width:${w}px;height:${h}px;`;
-  // The wallpaper lies where it does on the screen, so what shows through the menu is right.
-  const [, , width, height] = roots.find((r) => r.r[2] > frame[2])?.r ?? [0, 0, w, h];
-  const wall = document.createElement('div');
-  wall.className = 'wall';
-  wall.style.cssText = `left:${AROUND - frame[0]}px;top:${h - height}px;width:${Math.max(w, width)}px;height:${Math.max(h, height + 48)}px;background-image:url(${ask('wallpaper')}),linear-gradient(120deg,#3c4048,#23252a);`;
   const from = [frame[0] - AROUND, frame[1] - AROUND];
-  page.append(wall, ...roots.map((r) => draw(r, from, frame)));
+  page.append(...roots.map((r) => draw(r, from, frame)));
   const marks = document.createElement('div');
   marks.className = 'marks';
   page.append(marks);
