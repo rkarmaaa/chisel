@@ -31,6 +31,7 @@ The editor opens in your browser. Its interface is in Italian for now.
 3. **Close the tab** when you are done. Your style is already saved and stays on.
 
 The Start menu closes when you click elsewhere, so the editor draws a live preview of it. You can click that too.
+For the apps on the taskbar it draws one in every state: open, in front, with several windows, loading.
 
 Chisel's icon beside the clock reopens the editor or pauses your style. To have the style at every start of the PC, turn
 on *Avvia con Windows* in the settings.

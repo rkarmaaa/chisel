@@ -11,6 +11,7 @@ mod engine;
 mod paint;
 mod picker;
 mod scene;
+mod search;
 mod server;
 mod ui;
 

@@ -3,7 +3,8 @@
 use crate::bindings::*;
 use chisel_core::pipe::Pipe;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows_core::{GUID, HRESULT, HSTRING, PCWSTR, s, w};
 
@@ -15,6 +16,8 @@ const TAP_CLSID: GUID = GUID::from_u128(0x8f3b1c52_6d0e_4b7a_9a41_c415e1c4150e);
 pub enum Target {
     Taskbar,
     Start,
+    /// What takes the place of the Start menu while something is searched.
+    Search,
 }
 
 impl Target {
@@ -22,6 +25,7 @@ impl Target {
         match self {
             Self::Taskbar => "la barra",
             Self::Start => "il menu Start",
+            Self::Search => "la ricerca",
         }
     }
 
@@ -30,6 +34,7 @@ impl Target {
         let (class, program) = match self {
             Self::Taskbar => (w!("Shell_TrayWnd"), "explorer.exe"),
             Self::Start => (w!("Windows.UI.Core.CoreWindow"), "StartMenuExperienceHost.exe"),
+            Self::Search => (w!("Windows.UI.Core.CoreWindow"), "SearchHost.exe"),
         };
         let mut window = std::ptr::null_mut();
         loop {
@@ -60,6 +65,46 @@ fn program_of(pid: u32) -> Option<String> {
         let path = String::from_utf16_lossy(&path[..len as usize]);
         ok.as_bool().then(|| path.rsplit('\\').next().unwrap_or("").to_string())
     }
+}
+
+/// The container a program runs in, as the folder its pipes have for everybody else. The search window has one, the
+/// taskbar and the Start menu don't.
+fn container_of(pid: u32) -> Option<String> {
+    const QUERY_LIMITED: u32 = 0x1000;
+    const TOKEN_QUERY: u32 = 8;
+    unsafe {
+        let process = OpenProcess(QUERY_LIMITED, false.into(), pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut token = std::ptr::null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token).as_bool();
+        _ = CloseHandle(process);
+        if !opened {
+            return None;
+        }
+        // The answer is a pointer with what it points to behind it.
+        let (mut answer, mut len) = ([0u64; 32], 0);
+        let read = GetTokenInformation(token, TokenAppContainerSid, answer.as_mut_ptr().cast(), size_of_val(&answer) as u32, &mut len).as_bool();
+        _ = CloseHandle(token);
+        let sid = (*answer.as_ptr().cast::<TOKEN_APPCONTAINER_INFORMATION>()).TokenAppContainer;
+        let (mut text, mut session) = (windows_core::PWSTR::null(), 0);
+        if !read || sid.is_null() || !ConvertSidToStringSidW(sid, &mut text).as_bool() {
+            return None;
+        }
+        let sid = text.to_string();
+        LocalFree(text.0.cast());
+        ProcessIdToSessionId(pid, &mut session).as_bool().then_some(())?;
+        Some(format!("Sessions\\{session}\\AppContainerNamedObjects\\{}\\", sid.ok()?))
+    }
+}
+
+/// Lets programs in a container read our copy of the tap, or Windows can't load it there. Nothing else changes.
+fn let_containers_read(dll: &Path) {
+    const NO_WINDOW: u32 = 0x0800_0000;
+    const ALL_APP_PACKAGES: &str = "*S-1-15-2-1:(RX)";
+    let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from).join("System32");
+    _ = std::process::Command::new(system.join("icacls.exe")).arg(dll).args(["/grant", ALL_APP_PACKAGES]).creation_flags(NO_WINDOW).output();
 }
 
 /// Copies the tap under a name made from its contents. Explorer keeps the copy open, so the
@@ -104,6 +149,11 @@ pub fn connect(target: Target) -> Result<Pipe, ConnectError> {
     let pid = target.process().ok_or_else(|| format!("Non trovo {}", target.name()))?;
     let (dll, id) = stage()?;
     let name = format!("chisel-tap-{pid}-{id}");
+    // A program in a container opens its pipes in a place of its own, which it calls LOCAL.
+    let (own_name, name) = match container_of(pid) {
+        Some(folder) => (format!("LOCAL\\{name}"), folder + &name),
+        None => (name.clone(), name),
+    };
     match Pipe::connect(&name) {
         Ok(p) => return Ok(p),
         Err(e) if e.raw_os_error() == Some(231) => {
@@ -111,13 +161,16 @@ pub fn connect(target: Target) -> Result<Pipe, ConnectError> {
         }
         Err(_) => {}
     }
+    if own_name != name {
+        let_containers_read(&dll);
+    }
     // A separate process does the loading, so this one never has to load XAML itself.
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let out = std::process::Command::new(exe)
         .arg("inject")
         .arg(pid.to_string())
         .arg(&dll)
-        .arg(&name)
+        .arg(&own_name)
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {

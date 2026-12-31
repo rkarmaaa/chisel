@@ -4,6 +4,7 @@ windows_core::link!("bcrypt.dll" "system" fn BCryptHash(halgorithm : BCRYPT_ALG_
 windows_core::link!("kernel32.dll" "system" fn CloseHandle(hobject : HANDLE) -> windows_core::BOOL);
 windows_core::link!("ole32.dll" "system" fn CoInitializeEx(pvreserved : LPVOID, dwcoinit : DWORD) -> windows_core::HRESULT);
 windows_core::link!("ole32.dll" "system" fn CoTaskMemFree(pv : LPVOID));
+windows_core::link!("advapi32.dll" "system" fn ConvertSidToStringSidW(sid : PSID, stringsid : *mut windows_core::PWSTR) -> windows_core::BOOL);
 windows_core::link!("gdi32.dll" "system" fn CreateCompatibleDC(hdc : HDC) -> HDC);
 windows_core::link!("kernel32.dll" "system" fn CreateEventW(lpeventattributes : LPSECURITY_ATTRIBUTES, bmanualreset : windows_core::BOOL, binitialstate : windows_core::BOOL, lpname : windows_core::PCWSTR) -> HANDLE);
 windows_core::link!("user32.dll" "system" fn CreatePopupMenu() -> HMENU);
@@ -21,12 +22,16 @@ windows_core::link!("user32.dll" "system" fn GetMessageW(lpmsg : LPMSG, hwnd : H
 windows_core::link!("kernel32.dll" "system" fn GetModuleHandleW(lpmodulename : windows_core::PCWSTR) -> HMODULE);
 windows_core::link!("gdi32.dll" "system" fn GetObjectW(h : HANDLE, c : i32, pv : LPVOID) -> i32);
 windows_core::link!("kernel32.dll" "system" fn GetProcAddress(hmodule : HMODULE, lpprocname : windows_core::PCSTR) -> FARPROC);
+windows_core::link!("advapi32.dll" "system" fn GetTokenInformation(tokenhandle : HANDLE, tokeninformationclass : TOKEN_INFORMATION_CLASS, tokeninformation : LPVOID, tokeninformationlength : DWORD, returnlength : PDWORD) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn GetWindowThreadProcessId(hwnd : HWND, lpdwprocessid : LPDWORD) -> DWORD);
 windows_core::link!("user32.dll" "system" fn LoadIconW(hinstance : HINSTANCE, lpiconname : windows_core::PCWSTR) -> HICON);
 windows_core::link!("kernel32.dll" "system" fn LoadLibraryExW(lplibfilename : windows_core::PCWSTR, hfile : HANDLE, dwflags : DWORD) -> HMODULE);
+windows_core::link!("kernel32.dll" "system" fn LocalFree(hmem : HLOCAL) -> HLOCAL);
 windows_core::link!("user32.dll" "system" fn MessageBoxW(hwnd : HWND, lptext : windows_core::PCWSTR, lpcaption : windows_core::PCWSTR, utype : UINT) -> i32);
 windows_core::link!("kernel32.dll" "system" fn OpenProcess(dwdesiredaccess : DWORD, binherithandle : windows_core::BOOL, dwprocessid : DWORD) -> HANDLE);
+windows_core::link!("advapi32.dll" "system" fn OpenProcessToken(processhandle : HANDLE, desiredaccess : DWORD, tokenhandle : PHANDLE) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn PostMessageW(hwnd : HWND, msg : UINT, wparam : WPARAM, lparam : LPARAM) -> windows_core::BOOL);
+windows_core::link!("kernel32.dll" "system" fn ProcessIdToSessionId(dwprocessid : DWORD, psessionid : *mut DWORD) -> windows_core::BOOL);
 windows_core::link!("kernel32.dll" "system" fn QueryFullProcessImageNameW(hprocess : HANDLE, dwflags : DWORD, lpexename : windows_core::PWSTR, lpdwsize : PDWORD) -> windows_core::BOOL);
 windows_core::link!("advapi32.dll" "system" fn RegDeleteKeyValueW(hkey : HKEY, lpsubkey : windows_core::PCWSTR, lpvaluename : windows_core::PCWSTR) -> LSTATUS);
 windows_core::link!("advapi32.dll" "system" fn RegGetValueW(hkey : HKEY, lpsubkey : windows_core::PCWSTR, lpvalue : windows_core::PCWSTR, dwflags : DWORD, pdwtype : LPDWORD, pvdata : PVOID, pcbdata : LPDWORD) -> LSTATUS);
@@ -147,6 +152,7 @@ pub type HKEY = *mut HKEY__;
 pub struct HKEY__ {
     pub unused: i32,
 }
+pub type HLOCAL = *mut core::ffi::c_void;
 pub type HMENU = *mut HMENU__;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -524,6 +530,7 @@ impl Default for NOTIFYICONDATAW_0 {
     }
 }
 pub type PDWORD = *mut u32;
+pub type PHANDLE = *mut *mut core::ffi::c_void;
 pub type PNOTIFYICONDATAW = *mut NOTIFYICONDATAW;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -531,6 +538,7 @@ pub struct POINT {
     pub x: LONG,
     pub y: LONG,
 }
+pub type PSID = *mut core::ffi::c_void;
 pub type PUCHAR = *mut u8;
 pub type PVOID = *mut core::ffi::c_void;
 #[repr(C)]
@@ -574,9 +582,21 @@ pub struct SIZE {
     pub cx: LONG,
     pub cy: LONG,
 }
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TOKEN_APPCONTAINER_INFORMATION {
+    pub TokenAppContainer: PSID,
+}
+impl Default for TOKEN_APPCONTAINER_INFORMATION {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type TOKEN_INFORMATION_CLASS = i32;
 pub const TPM_BOTTOMALIGN: i32 = 32;
 pub const TPM_RETURNCMD: i32 = 256;
 pub const TPM_RIGHTBUTTON: i32 = 2;
+pub const TokenAppContainerSid: TOKEN_INFORMATION_CLASS = 31;
 pub type UINT = u32;
 pub type UINT_PTR = usize;
 pub type ULONG = u32;

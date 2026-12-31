@@ -3,6 +3,7 @@
 use crate::bindings::*;
 use crate::{E_FAIL, S_OK, Shared, guard, paint, scene, server, ui};
 use crate::picker::{self, Picker};
+use crate::search::Field;
 use chisel_core::css::{self, Decl, Sheet, short_type};
 use chisel_core::map::{self, Prop, Value};
 use chisel_core::symbols;
@@ -38,6 +39,24 @@ fn is_button(ty: &str) -> bool {
 
 /// The strip behind the search box of the Start menu. Windows leaves it empty, so there is a box of ours to style.
 pub const SEARCH_AREA: &str = "SearchArea";
+/// The same for the bar at the bottom of the menu.
+pub const FOOTER_AREA: &str = "FooterArea";
+/// Around that bar, and how tall it is.
+const FOOTER: [f32; 4] = [12.0, 52.0, 12.0, 52.0];
+const FOOTER_BAR: f32 = 40.0;
+/// Around the menu itself, where its shadow is, and above that.
+const MENU_AROUND: f32 = 24.0;
+const MENU_ABOVE: f32 = 36.0;
+/// The holder of the marks under an app, one for each of its windows.
+const MARKS: &str = "RunningIndicators";
+const MARK: &str = "RunningIndicator";
+/// What ours are really called, with a number after it.
+const OWN_MARK: &str = "ChiselMark";
+const OWN_ROW: &str = "ChiselRow";
+/// The background of the second window, behind the one of the button.
+const SECOND: &str = "MultiWindowElement";
+/// It takes the place of the mark while an app shows how far it is.
+const LOADING: &str = "ProgressIndicator";
 /// The room Windows leaves around the search field: top, right, bottom, left.
 const STRIP: [f32; 4] = [16.0, 32.0, 16.0, 32.0];
 /// A pinned app takes this much of the Start menu, and a folder this much with the gaps after it.
@@ -82,6 +101,7 @@ pub fn with_state(f: impl FnOnce(&mut State)) {
         if let Ok(mut s) = s.try_borrow_mut()
             && let Some(s) = s.as_mut()
         {
+            s.within = false;
             s.drain();
             f(s);
             s.drain();
@@ -122,7 +142,16 @@ impl IVisualTreeServiceCallback_Impl for Watcher_Impl {
                 Change::Remove(element.Handle)
             };
             QUEUE.with(|q| q.borrow_mut().push_back(change));
-            with_state(|_| {});
+            STATE.with(|s| {
+                if let Ok(mut s) = s.try_borrow_mut()
+                    && let Some(s) = s.as_mut()
+                {
+                    // XAML can be in the middle of a layout, where adding elements makes it fail and Explorer with it.
+                    s.within = true;
+                    s.drain();
+                    s.within = false;
+                }
+            });
         });
         S_OK
     }
@@ -134,8 +163,8 @@ impl IVisualTreeServiceCallback2_Impl for Watcher_Impl {
     }
 }
 
-struct Node {
-    parent: Handle,
+pub struct Node {
+    pub parent: Handle,
     children: Vec<Handle>,
     ty: Rc<str>,
     name: Rc<str>,
@@ -144,6 +173,8 @@ struct Node {
 
 /// The visual states of a button or tray icon, followed while the style sheet asks for them.
 struct Watch {
+    /// Of a loading bar, and not of a button.
+    bar: bool,
     current: Vec<String>,
     _events: Vec<EventRevoker>,
 }
@@ -152,8 +183,56 @@ struct Watch {
 struct Plate {
     panel: Panel,
     border: UIElement,
+    /// Tell when Windows makes the one above smaller, or hides it.
+    _sized: Option<EventRevoker>,
+    _watch: Option<Listener>,
     /// The corners of the box it stands in for.
     radius: Option<String>,
+}
+
+/// The marks of the windows of an app, in place of the one Windows draws.
+struct Marks {
+    panel: Panel,
+    holder: UIElement,
+    count: usize,
+    gap: f64,
+    _watch: Vec<Listener>,
+}
+
+/// Hears of the changes of one property, until it is dropped.
+struct Listener(IDependencyObject2, DependencyProperty, i64);
+
+impl Listener {
+    fn new(e: &impl Interface, property: windows_core::Result<DependencyProperty>, then: impl Fn() + Send + Sync + 'static) -> Option<Self> {
+        let e: IDependencyObject2 = e.cast().ok()?;
+        let property = property.ok()?;
+        let token = e.RegisterPropertyChangedCallback(&property, &DependencyPropertyChangedCallback::new(move |_, _| then())).ok()?;
+        Some(Self(e, property, token))
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        _ = self.0.UnregisterPropertyChangedCallback(&self.1, self.2);
+    }
+}
+
+/// A size that Windows sets anew and we take back.
+struct Held {
+    e: FrameworkElement,
+    /// How many times since when. Two that never agree must not keep the taskbar busy.
+    tries: (std::time::Instant, u32),
+    _watch: Listener,
+}
+
+/// Takes an element of ours away from where it was put.
+fn remove_from(panel: &Panel, e: &UIElement) {
+    let mut at = 0;
+    if let Ok(children) = panel.Children()
+        && children.IndexOf(e, &mut at).unwrap_or(false)
+    {
+        _ = children.RemoveAt(at);
+    }
 }
 
 struct Applied {
@@ -255,24 +334,36 @@ pub struct State {
     pub diag: IXamlDiagnostics,
     base: IVisualTreeService,
     props: IVisualTreeService2,
-    nodes: HashMap<Handle, Node>,
+    pub nodes: HashMap<Handle, Node>,
     kinds: HashMap<Rc<str>, HashMap<String, Rc<Kind>>>,
-    sheet: Sheet,
+    pub sheet: Sheet,
     /// One brush serves every element with the same background.
     brushes: Vec<(map::Paint, Handle, IInspectable)>,
     pub picker: Picker,
     waking: Vec<(Handle, f64)>,
     /// By control.
     watches: HashMap<Handle, Watch>,
-    /// Running dots whose width is ours, with the callback that notices Windows changing it.
-    widths: HashMap<Handle, (FrameworkElement, i64)>,
+    /// Sizes that are ours and that Windows sets anew, such as the width of a running dot.
+    held: HashMap<(Handle, &'static str), Held>,
     /// By the box they lie beneath.
     plates: HashMap<Handle, Plate>,
-    /// The box behind the search field, and what holds it.
-    search_area: Option<(Panel, UIElement)>,
+    /// By the mark of Windows'.
+    marks: HashMap<Handle, Marks>,
+    /// Buttons whose name says how many windows there are, by their mark.
+    counted: HashMap<Handle, Listener>,
+    /// Elements of ours that have lost the one they belong to. They go once XAML is done with it.
+    leaving: Vec<(Panel, UIElement)>,
+    /// Boxes of Windows' that serve as a plate and are kept as big as the one above, with the margin they had.
+    followers: HashMap<Handle, (Option<EventRevoker>, FrameworkElement, Thickness)>,
+    /// Elements that were reported before the one they are in, by that one.
+    orphans: HashMap<Handle, Vec<(usize, Handle)>>,
+    /// Elements of ours by name, and what holds them.
+    added: HashMap<&'static str, (Panel, UIElement)>,
     start_menu: bool,
-    /// The row the search strip is in, with the height Windows gives it.
-    strip_row: Option<(RowDefinition, GridLength)>,
+    /// The window with the results of a search.
+    search: bool,
+    /// The rows of the two strips of the Start menu, by number, with the height Windows gives them.
+    rows: HashMap<u32, (RowDefinition, GridLength)>,
     /// The same for every part of every folder, so worked out once for each pass.
     folders: Option<Option<Folders>>,
     /// How big Windows makes each element, known while the sheet has lengths relative to it.
@@ -281,6 +372,10 @@ pub struct State {
     sized: HashMap<Handle, EventRevoker>,
     dirty: HashSet<Handle>,
     settling: bool,
+    /// XAML is reporting a change: properties can be set, but nothing can be added or taken away.
+    within: bool,
+    /// For the names of our marks, which have to be all different.
+    named: usize,
     /// Problems found while applying, by line.
     problems: BTreeSet<(usize, String)>,
 }
@@ -324,8 +419,17 @@ impl css::Element for View<'_> {
             States::None => false,
             States::All => true,
             States::Current => {
-                let control = std::iter::once(self.1).chain(self.0.ancestors(self.1)).find_map(|h| self.0.watches.get(&h));
-                control.is_some_and(|w| w.current.iter().any(|v| state.is_in(v)))
+                let is = |state: css::State| {
+                    let near = std::iter::once(self.1).chain(self.0.ancestors(self.1)).find(|h| self.0.watches.get(h).is_some_and(|w| !w.bar));
+                    near.and_then(|h| self.0.watches.get(&h)).is_some_and(|w| w.current.iter().any(|v| state.is_in(v)))
+                };
+                match state {
+                    // Without its mark, Windows says that it isn't.
+                    css::State::Running | css::State::Closed if is(css::State::Closed) && self.0.is_loading(self.1) => state == css::State::Running,
+                    // Said by the loading bar, for its button too.
+                    css::State::Error | css::State::Paused if self.0.loading_bar(self.1).and_then(|b| self.0.watches.get(&b)).is_some_and(|w| w.current.iter().any(|v| state.is_in(v))) => true,
+                    _ => is(state),
+                }
             }
         }
     }
@@ -345,15 +449,23 @@ impl State {
             waking: vec![],
             watches: HashMap::new(),
             plates: HashMap::new(),
-            widths: HashMap::new(),
-            search_area: None,
+            held: HashMap::new(),
+            marks: HashMap::new(),
+            counted: HashMap::new(),
+            leaving: vec![],
+            followers: HashMap::new(),
+            orphans: HashMap::new(),
+            added: HashMap::new(),
             start_menu: false,
-            strip_row: None,
+            search: false,
+            rows: HashMap::new(),
             folders: None,
             natural: HashMap::new(),
             sized: HashMap::new(),
             dirty: HashSet::new(),
             settling: false,
+            within: false,
+            named: 0,
             problems: BTreeSet::new(),
         }
     }
@@ -364,16 +476,27 @@ impl State {
         self.folders = None;
         while let Some(c) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
             match c {
-                Change::Add { handle, parent, index, ty, name } => {
+                Change::Add { handle, parent, index, ty, mut name } => {
+                    // Two elements of XAML can't share a name, but for the style each mark is the mark of an app.
+                    if name.starts_with(OWN_MARK) {
+                        name = MARK.into();
+                    } else if name.starts_with(OWN_ROW) {
+                        name = MARKS.into();
+                    }
                     if let Some(p) = self.nodes.get_mut(&parent) {
                         p.children.retain(|c| *c != handle);
                         let at = index.min(p.children.len());
                         p.children.insert(at, handle);
+                    } else if parent != 0 {
+                        self.orphans.entry(parent).or_default().push((index, handle));
                     }
                     match self.nodes.get_mut(&handle) {
                         Some(n) => n.parent = parent,
                         None => {
-                            let node = Node { parent, children: vec![], ty: ty.into(), name: name.into(), applied: HashMap::new() };
+                            let mut own = self.orphans.remove(&handle).unwrap_or_default();
+                            own.retain(|(_, c)| self.nodes.get(c).is_some_and(|c| c.parent == handle));
+                            own.sort_by_key(|(at, _)| *at);
+                            let node = Node { parent, children: own.into_iter().map(|(_, c)| c).collect(), ty: ty.into(), name: name.into(), applied: HashMap::new() };
                             self.nodes.insert(handle, node);
                         }
                     }
@@ -409,10 +532,15 @@ impl State {
         self.watches.remove(&handle);
         self.natural.remove(&handle);
         self.sized.remove(&handle);
-        self.plates.remove(&handle);
-        self.release_width(handle);
-        if self.name_of(handle) == SEARCH_AREA {
-            self.search_area = None;
+        self.leaving.extend(self.plates.remove(&handle).map(|p| (p.panel, p.border)));
+        self.followers.remove(&handle);
+        self.orphans.remove(&handle);
+        self.held.retain(|(h, _), _| *h != handle);
+        self.counted.remove(&handle);
+        self.leaving.extend(self.marks.remove(&handle).map(|m| (m.panel, m.holder)));
+        if let Some(n) = self.nodes.get(&handle) {
+            let name = n.name.clone();
+            self.added.remove(&*name);
         }
         if let Some(n) = self.nodes.remove(&handle) {
             for c in n.children {
@@ -426,10 +554,19 @@ impl State {
     pub fn settle(&mut self) {
         self.folders = None;
         self.settling = false;
-        if self.start_menu {
-            self.add_search_area();
+        for (panel, e) in std::mem::take(&mut self.leaving) {
+            remove_from(&panel, &e);
         }
-        let dirty = std::mem::take(&mut self.dirty);
+        if self.start_menu {
+            self.add_areas();
+        }
+        if self.search {
+            self.fit_search();
+        }
+        let mut dirty = std::mem::take(&mut self.dirty);
+        // A loading bar says that its app is open, which matters to the whole button.
+        let loading: Vec<_> = dirty.iter().filter(|h| self.name_of(**h) == LOADING).filter_map(|h| self.ancestors(*h).nth(1)).collect();
+        dirty.extend(loading);
         if !self.sheet.rules.is_empty() {
             // How many apps are pinned decides how tall their list is.
             if self.start_menu {
@@ -443,6 +580,7 @@ impl State {
             for h in dirty {
                 self.style_subtree(h, &mut done);
             }
+            self.fit_menu();
         }
         server::emit(json!({ "t": "changed" }));
     }
@@ -556,6 +694,9 @@ impl State {
         if let Some((w, height)) = self.natural.get(&h) {
             j["n"] = json!([w, height]);
         }
+        if let Some(w) = self.watches.get(&h) {
+            j["states"] = json!(w.current);
+        }
         if !n.applied.is_empty() {
             j["styled"] = json!(n.applied.len());
         }
@@ -570,7 +711,10 @@ impl State {
     pub fn command(&mut self, m: &Json) {
         let handle = || m["h"].as_str().and_then(|h| h.parse::<Handle>().ok());
         match m["t"].as_str().unwrap_or("") {
-            "css" => self.load(m["text"].as_str().unwrap_or(""), m["start"].as_bool().unwrap_or(false)),
+            "css" => {
+                self.search = m["search"].as_bool().unwrap_or(false);
+                self.load(m["text"].as_str().unwrap_or(""), m["start"].as_bool().unwrap_or(false));
+            }
             "tree" => {
                 let roots: Vec<_> = self.roots().into_iter().map(|h| self.describe(h, true)).collect();
                 server::emit(json!({ "t": "tree", "roots": roots }));
@@ -605,10 +749,13 @@ impl State {
         let start = std::time::Instant::now();
         self.sheet = css::parse(text);
         self.folders = None;
-        self.sheet.keep(start_menu);
+        self.sheet.keep(start_menu || self.search);
         self.start_menu = start_menu;
         if start_menu {
-            self.add_search_area();
+            self.add_areas();
+        }
+        if self.search {
+            self.fit_search();
         }
         self.brushes.clear();
         self.problems = self.sheet.errors.iter().map(|e| (e.line, e.message.clone())).collect();
@@ -633,6 +780,7 @@ impl State {
             self.style(h);
         }
         self.drop_plates();
+        self.fit_menu();
         let hits: Vec<_> = self
             .sheet
             .rules
@@ -693,6 +841,17 @@ impl State {
     }
 
     fn size_changed(&mut self, h: Handle) {
+        if self.start_menu && self.menu_content().is_some_and(|c| c == h || self.children(c).contains(&h)) {
+            return self.fit_menu();
+        }
+        if self.start_menu && self.name_of(h) == "MainMenu" {
+            // The apps and the folders share out its width.
+            self.folders = None;
+            for h in self.nodes.keys().copied().collect::<Vec<_>>() {
+                self.style(h);
+            }
+            return;
+        }
         let Some(now) = self.size_now(h) else { return };
         match self.natural.get(&h).copied() {
             // Another screen, or another scale: everything counts from new sizes.
@@ -716,7 +875,7 @@ impl State {
     }
 
     /// Turns relative lengths into pixels, leaving out those that can't be known yet.
-    fn resolve_lengths(&mut self, h: Handle, decls: &mut Vec<Decl>) {
+    pub fn resolve_lengths(&mut self, h: Handle, decls: &mut Vec<Decl>) {
         if decls.iter().any(|d| units::needs_sizes(&d.name, &d.value)) {
             let window = self.window_of(h);
             let parent = self.ancestors(h).next();
@@ -748,49 +907,67 @@ impl State {
         }
     }
 
-    /// Puts a box behind the search field, over the whole width of the menu. Empty, it changes nothing.
-    fn add_search_area(&mut self) {
-        // The tree says whether it is there. Windows can take it away without telling: it goes in again then.
-        if self.nodes.values().any(|n| &*n.name == SEARCH_AREA) {
-            return;
+    /// Puts a box behind the search field and one behind the bar at the bottom, over the whole width of the menu. Empty,
+    /// they change nothing.
+    fn add_areas(&mut self) {
+        for (name, beside, room) in [(SEARCH_AREA, "SearchBoxToggleButton", STRIP), (FOOTER_AREA, "NavPanePlaceholder", FOOTER)] {
+            // The tree says whether it is there. Windows can take it away without telling: it goes in again then.
+            if self.nodes.values().any(|n| &*n.name == name) {
+                continue;
+            }
+            let Some(mut row) = self.named(beside) else { continue };
+            // The field is in a row of its own, the bar is the row.
+            if name == SEARCH_AREA {
+                row = self.nodes.get(&row).map_or(row, |n| n.parent);
+            }
+            if self.nodes.get(&row).is_none_or(|n| self.name_of(n.parent) != "MainContent") {
+                continue;
+            }
+            self.take_out(name);
+            if let Err(e) = self.insert_area(name, row, room) {
+                server::emit(json!({ "t": "error", "message": format!("Non riesco a preparare le fasce del menu Start: {}", e.message()) }));
+            }
+            // What is around looks different now.
+            let around = ["AcrylicOverlay", beside].map(|name| self.named(name));
+            self.dirty.extend(around.into_iter().flatten());
         }
-        let Some(button) = self.nodes.iter().find(|(_, n)| &*n.name == "SearchBoxToggleButton").map(|(h, _)| *h) else { return };
-        let Some(row) = self.nodes.get(&button).map(|n| n.parent) else { return };
-        let Some(content) = self.nodes.get(&row).map(|n| n.parent).filter(|c| self.name_of(*c) == "MainContent") else { return };
-        self.drop_search_area();
-        if let Err(e) = self.insert_search_area(row, content) {
-            server::emit(json!({ "t": "error", "message": format!("Non riesco a preparare la fascia della ricerca: {}", e.message()) }));
-        }
-        // What is below looks different once the strip is empty.
-        let around = ["AcrylicOverlay", "SearchBoxToggleButton"].map(|name| self.named(name));
-        self.dirty.extend(around.into_iter().flatten());
     }
 
-    fn insert_search_area(&mut self, row: Handle, content: Handle) -> windows_core::Result<()> {
-        let panel: Panel = self.element(content).ok_or(E_FAIL)?;
-        let row: FrameworkElement = self.element(row).ok_or(E_FAIL)?;
-        let children = panel.Children()?;
-        let mut at = 0;
-        if !children.IndexOf(&row.cast::<UIElement>()?, &mut at)? {
-            return Err(E_FAIL.into());
-        }
+    fn insert_area(&mut self, name: &'static str, row: Handle, room: [f32; 4]) -> windows_core::Result<()> {
+        let panel: Panel = self.element(self.nodes.get(&row).map_or(0, |n| n.parent)).ok_or(E_FAIL)?;
+        let beside: FrameworkElement = self.element(row).ok_or(E_FAIL)?;
         let border = Border::new()?;
         // With a background, even one nobody sees, it can be picked.
         border.SetBackground(&SolidColorBrush::CreateInstanceWithColor(Color::default())?)?;
-        let border: FrameworkElement = border.cast()?;
-        border.SetName(SEARCH_AREA)?;
         // Empty, it takes no notice; the editor reads here how much room there is.
-        let [t, r, b, l] = STRIP;
-        border.cast::<Border>()?.SetPadding(Thickness { left: l.into(), top: t.into(), right: r.into(), bottom: b.into() })?;
-        Grid::SetRow(&border, Grid::GetRow(&row)?)?;
+        let [t, r, b, l] = room;
+        border.SetPadding(Thickness { left: l.into(), top: t.into(), right: r.into(), bottom: b.into() })?;
+        let border: FrameworkElement = border.cast()?;
+        Grid::SetRow(&border, Grid::GetRow(&beside)?)?;
         Grid::SetColumnSpan(&border, 99)?;
-        let border: UIElement = border.cast()?;
-        border.SetIsHitTestVisible(false)?;
-        children.InsertAt(at, &border)?;
-        self.search_area = Some((panel, border));
+        border.cast::<UIElement>()?.SetIsHitTestVisible(false)?;
+        self.put_in(name, panel, border, row, 0).ok_or(E_FAIL)?;
+        Ok(())
+    }
+
+    /// Adds an element of ours before another, or `after` places later.
+    pub fn put_in(&mut self, name: &'static str, panel: Panel, new: FrameworkElement, beside: Handle, after: u32) -> Option<()> {
+        let mut at = 0;
+        let children = panel.Children().ok()?;
+        children.IndexOf(&self.element::<UIElement>(beside)?, &mut at).ok()?.then_some(())?;
+        new.SetName(name).ok()?;
+        let new: UIElement = new.cast().ok()?;
+        children.InsertAt(at + after, &new).ok()?;
+        self.added.insert(name, (panel, new));
         // XAML has reported the new element by now.
         self.drain();
-        Ok(())
+        Some(())
+    }
+
+    pub fn take_out(&mut self, name: &str) {
+        if let Some((panel, e)) = self.added.remove(name) {
+            remove_from(&panel, &e);
+        }
     }
 
     /// The strip is only seen because Windows lightens everything below it. So whoever wants no strip wants that to go
@@ -812,7 +989,7 @@ impl State {
         Some(Decl { name: "border-color".into(), important: false, ..said.clone() })
     }
 
-    fn named(&self, name: &str) -> Option<Handle> {
+    pub fn named(&self, name: &str) -> Option<Handle> {
         self.nodes.iter().find(|(_, n)| &*n.name == name).map(|(h, _)| *h)
     }
 
@@ -848,10 +1025,55 @@ impl State {
             (_, "CategoryControl") => decls.retain(|d| d.name != "gap" && (d.name != "grid-template-columns" || map::columns(&d.value).is_none())),
             ("SearchBoxToggleButton", _) => {
                 let area = self.named(SEARCH_AREA)?;
+                if let Some(line) = self.hidden(area) {
+                    give(px("display", "none".into(), line));
+                }
+                if let Some(f) = self.field() {
+                    give(px("height", format!("{}px", f.height), f.line));
+                }
                 let d = self.said(area, "padding")?;
                 let [t, r, b, l] = map::edges(&d.value)?;
                 // It is centered in the strip, and Windows has moved both of its ends already.
                 give(px("margin", format!("{t}px {}px {b}px {}px", r - STRIP[1] + 4.0, l - STRIP[3]), d.line));
+            }
+            // The height is the one of the button around it, or the two would part.
+            ("BorderElement", _) if self.in_field(h) => decls.retain(|d| d.name != "height"),
+            ("SearchIconOn" | "SearchIconOff", _) => {
+                let f = self.field()?;
+                give(px("margin", format!("{}px 12px 0px {}px", f.lower(), f.padding[3]), f.line));
+            }
+            ("ContentPresenter", _) if self.in_field(h) => {
+                let f = self.field()?;
+                give(px("margin", format!("{}px {}px 1px 0px", f.lower(), f.padding[1] - Field::PADDING[1]), f.line));
+            }
+            ("NavPanePlaceholder", _) => {
+                let area = self.named(FOOTER_AREA)?;
+                if let Some(line) = self.hidden(area) {
+                    give(px("display", "none".into(), line));
+                }
+                if let Some((bar, line)) = self.footer_bar() {
+                    give(px("height", format!("{bar}px"), line));
+                }
+                let d = self.said(area, "padding")?;
+                let [t, r, b, l] = map::edges(&d.value)?;
+                give(px("margin", format!("{t}px {r}px {b}px {l}px"), d.line));
+            }
+            // Its height is the one of the placeholder around it.
+            ("RootPanel", _) => decls.retain(|d| d.name != "height"),
+            ("MainMenu", _) => decls.retain(|d| !matches!(&*d.name, "height" | "min-height" | "max-height")),
+            ("MaxHeightEnforcer", _) => {
+                let (height, line) = self.menu_height()?;
+                give(px("height", format!("{}px", height + MENU_AROUND), line));
+            }
+            ("FrameRoot", _) => {
+                let (height, line) = self.menu_height()?;
+                give(px("max-height", format!("{}px", height + MENU_AROUND), line));
+            }
+            // Without the apps, their title and the room for them would stay.
+            ("PinnedListHeaderGrid", _) => {
+                let list = self.named("PinnedList")?;
+                let line = self.hidden(list)?;
+                give(px("display", "none".into(), line));
             }
             (_, "GridViewItem") if children.iter().any(|c| self.name_of(*c) == "RootGrid") => {
                 let mut inside = children;
@@ -909,6 +1131,9 @@ impl State {
                 }
             }
             ("StartMenuPinnedList", _) => {
+                if let Some(line) = self.named("PinnedList").and_then(|list| self.hidden(list)) {
+                    give(px("display", "none".into(), line));
+                }
                 // Windows counts the rows with its own tiles, and would leave one empty.
                 let (room, _, line) = self.room(62.0)?;
                 let list = self.nodes.iter().find(|(l, n)| &*n.name == "PinnedList" && self.ancestors(**l).any(|a| a == h)).map(|(l, _)| *l)?;
@@ -1014,60 +1239,155 @@ impl State {
         (lost > 0.0).then_some((self.size_now(menu)?.0 - beside, lost, line))
     }
 
-    /// The row has a height of its own, so it has to follow the padding of the strip.
-    fn fit_strip(&mut self) -> Option<()> {
-        let area = self.named(SEARCH_AREA)?;
-        let padding = self.said(area, "padding").and_then(|d| map::edges(&d.value));
-        let Some([t, _, b, _]) = padding else {
-            self.free_strip();
-            return None;
-        };
-        let button = self.named("SearchBoxToggleButton")?;
-        let field = self.said(button, "height").and_then(|d| d.value.trim_end_matches("px").parse().ok()).unwrap_or(32.0);
-        if self.strip_row.is_none() {
-            let grid: Grid = self.element(self.nodes.get(&area)?.parent)?;
-            let row = grid.RowDefinitions().ok()?.GetAt(0).ok()?;
-            let usual = row.Height().ok()?;
-            self.strip_row = Some((row, usual));
-        }
-        let height = GridLength { value: (t + field + b).max(0.0).into(), grid_unit_type: GridUnitType::Pixel };
-        self.strip_row.as_ref()?.0.SetHeight(height).ok()
+    /// Whether an element is part of the search field of the menu.
+    fn in_field(&self, h: Handle) -> bool {
+        self.ancestors(h).nth(1).is_some_and(|a| self.name_of(a) == "SearchBoxToggleButton")
     }
 
-    fn free_strip(&mut self) {
-        if let Some((row, usual)) = self.strip_row.take() {
-            _ = row.SetHeight(usual);
-        }
+    /// The search field as the style wants it.
+    fn field(&mut self) -> Option<Field> {
+        let h = self.nodes.iter().find(|(h, n)| &*n.name == "BorderElement" && self.in_field(**h)).map(|(h, _)| *h)?;
+        let (height, padding) = (self.said(h, "height"), self.said(h, "padding"));
+        Field::new(height.as_ref(), padding.as_ref())
     }
 
-    fn drop_search_area(&mut self) {
-        self.free_strip();
-        let Some((panel, border)) = self.search_area.take() else { return };
-        let mut at = 0;
-        if let Ok(children) = panel.Children()
-            && children.IndexOf(&border, &mut at).unwrap_or(false)
+    /// How tall the bar at the bottom is, and which line says so. None when Windows decides.
+    fn footer_bar(&mut self) -> Option<(f32, usize)> {
+        let bar = self.named("RootPanel")?;
+        if let Some(d) = self.said(bar, "height")
+            && let Ok(n) = d.value.trim_end_matches("px").parse::<f32>()
         {
-            _ = children.RemoveAt(at);
+            return Some((n.max(1.0), d.line));
+        }
+        let d = self.said(bar, "padding")?;
+        let [t, _, b, _] = map::edges(&d.value)?;
+        Some((FOOTER_BAR + t + b, d.line))
+    }
+
+    /// The rows have a height of their own, so they have to follow what is in the strips.
+    fn fit_rows(&mut self) {
+        let height = |s: &mut Self, area: &str, bar: Option<f32>, usual: [f32; 4], usual_bar: f32| {
+            let area = s.named(area)?;
+            if s.hidden(area).is_some() {
+                return Some(0.0);
+            }
+            let padding = s.said(area, "padding").and_then(|d| map::edges(&d.value));
+            if padding.is_none() && bar.is_none() {
+                return None;
+            }
+            let [t, _, b, _] = padding.unwrap_or(usual);
+            Some((t + bar.unwrap_or(usual_bar) + b).max(0.0))
+        };
+        let field = self.field().map(|f| f.height);
+        let search = height(self, SEARCH_AREA, field, STRIP, Field::HEIGHT);
+        let bar = self.footer_bar().map(|b| b.0);
+        let footer = height(self, FOOTER_AREA, bar, FOOTER, FOOTER_BAR);
+        for (i, height) in [(0, search), (2, footer)] {
+            let Some(height) = height else {
+                if let Some((row, usual)) = self.rows.remove(&i) {
+                    _ = row.SetHeight(usual);
+                }
+                continue;
+            };
+            if !self.rows.contains_key(&i) {
+                let Some(row) = self.menu_row(i) else { continue };
+                let Ok(usual) = row.Height() else { continue };
+                self.rows.insert(i, (row, usual));
+            }
+            _ = self.rows[&i].0.SetHeight(GridLength { value: height.into(), grid_unit_type: GridUnitType::Pixel });
         }
     }
 
-    /// Its upper corners are those of the menu, less the border around it.
-    fn search_corners(&self) -> Option<Decl> {
-        let menu = *self.nodes.iter().find(|(_, n)| &*n.name == "AcrylicBorder")?.0;
+    fn menu_row(&self, i: u32) -> Option<RowDefinition> {
+        self.element::<Grid>(self.named("MainContent")?)?.RowDefinitions().ok()?.GetAt(i).ok()
+    }
+
+    /// Its corners are those of the menu, less the border around it. `top` says which two.
+    pub fn corners_of(&self, menu: &str, top: bool) -> Option<Decl> {
+        let menu = self.named(menu)?;
         let own = self.sheet.cascade(&View(self, menu, States::Current)).into_iter().rfind(|d| d.name == "border-radius");
         let usual = || self.radius(menu);
         // One relative to the menu's size would mean another size here.
         let value = own.map(|d| d.value.clone()).filter(|v| !v.contains(['%', 'v', 'e'])).or_else(usual)?;
-        let corners: Vec<f32> = value.split_whitespace().filter_map(|c| c.trim_end_matches("px").parse().ok()).collect();
-        let left = corners.first()?;
-        let [left, right] = [left, corners.get(1).unwrap_or(left)].map(|c| (c - 1.0).max(0.0));
-        Some(Decl { name: "border-radius".into(), value: format!("{left}px {right}px 0px 0px"), ..Decl::default() })
+        let [tl, tr, br, bl] = map::edges(&value)?.map(|c| (c - 1.0).max(0.0));
+        let value = if top { format!("{tl}px {tr}px 0px 0px") } else { format!("0px 0px {br}px {bl}px") };
+        Some(Decl { name: "border-radius".into(), value, ..Decl::default() })
+    }
+
+    // ---- The height of the Start menu -------------------------------------------------
+
+    /// What the menu scrolls through.
+    fn menu_content(&self) -> Option<Handle> {
+        let mut level = vec![self.named("AllAppsGrid")?];
+        while !level.is_empty() {
+            if let Some(h) = level.iter().find(|h| self.is_a(**h, "ItemsPresenter")) {
+                return Some(*h);
+            }
+            level = level.iter().flat_map(|h| self.children(*h).to_vec()).collect();
+        }
+        None
+    }
+
+    /// How tall what is in there would like to be. Its own height says less: it is never smaller than what shows of it.
+    fn tall(&self, content: Handle) -> f32 {
+        let parts = self.children(content).iter().filter_map(|c| self.element::<UIElement>(*c)?.DesiredSize().ok()).map(|s| s.height);
+        // What the list keeps free after the last one.
+        let after = self.named("AllAppsGrid").and_then(|g| self.element::<Control>(g)?.Padding().ok()).map_or(10.0, |p| p.top + p.bottom);
+        let sum = parts.sum::<f32>();
+        if sum > 0.0 { sum + after as f32 } else { 0.0 }
+    }
+
+    /// How tall the style wants the menu, and which line says so. None when Windows decides.
+    fn menu_height(&mut self) -> Option<(f32, usize)> {
+        let menu = self.named("MainMenu")?;
+        let [height, min, max] = ["height", "min-height", "max-height"].map(|name| self.said(menu, name));
+        let line = height.as_ref().or(min.as_ref()).or(max.as_ref())?.line;
+        let frame = self.named("FrameRoot")?;
+        let usual = match self.nodes.get(&frame)?.applied.get("MaxHeight").map(|a| &a.original) {
+            Some(Original::Text(_, text)) => text.parse().ok()?,
+            Some(Original::Object(value)) => value.cast::<IPropertyValue>().ok()?.GetDouble().ok()?,
+            _ => self.element::<FrameworkElement>(frame)?.MaxHeight().ok()?,
+        } as f32;
+        let room = self.size_now(self.nodes.get(&frame)?.parent)?.1 - MENU_ABOVE - MENU_AROUND;
+        let content = self.menu_content().map_or(0.0, |h| self.tall(h));
+        let strips: f32 = [0, 2].map(|i| self.menu_row(i).and_then(|r| r.Height().ok()).filter(|h| h.grid_unit_type == GridUnitType::Pixel).map_or(0.0, |h| h.value as f32)).iter().sum();
+        // Not laid out yet, it says nothing of its height.
+        let content = if content > 0.0 { content + strips + 2.0 } else { usual - MENU_AROUND };
+        let value = |d: &Option<Decl>| d.as_ref().map(|d| d.value.clone());
+        let [height, min, max] = [value(&height), value(&min), value(&max)];
+        Some((map::menu_height(content, usual - MENU_AROUND, room, height.as_deref(), min.as_deref(), max.as_deref()).round(), line))
+    }
+
+    /// Gives the menu the height the style wants. Two elements of Windows' decide it together.
+    fn fit_menu(&mut self) {
+        if !self.start_menu {
+            return;
+        }
+        if let Some(content) = self.menu_content()
+            && self.menu_height().is_some()
+        {
+            for part in self.children(content).to_vec() {
+                self.tell_when_sized(part);
+            }
+        }
+        if let Some(menu) = self.named("MainMenu").filter(|m| self.applied(*m, "Width").is_some()) {
+            self.tell_when_sized(menu);
+        }
+        for h in ["FrameRoot", "MaxHeightEnforcer"].into_iter().filter_map(|n| self.named(n)).collect::<Vec<_>>() {
+            self.style(h);
+        }
     }
 
     /// Puts every element back and forgets the style sheet.
     pub fn reset(&mut self) {
         self.start_menu = false;
-        self.drop_search_area();
+        self.search = false;
+        for (_, (row, usual)) in self.rows.drain() {
+            _ = row.SetHeight(usual);
+        }
+        for name in self.added.keys().copied().collect::<Vec<_>>() {
+            self.take_out(name);
+        }
         self.stop_picking();
         self.sheet = Sheet::default();
         self.brushes.clear();
@@ -1091,12 +1411,13 @@ impl State {
         for h in elements {
             // A control keeps its states on the root of its template.
             let Some(control) = self.nodes.get(&h).map(|n| n.parent) else { continue };
-            if self.watches.contains_key(&control) || !self.nodes.get(&control).is_some_and(|n| is_button(&n.ty)) {
+            let bar = self.name_of(control) == LOADING;
+            if self.watches.contains_key(&control) || !bar && !self.nodes.get(&control).is_some_and(|n| is_button(&n.ty)) {
                 continue;
             }
             let Some(root) = self.element::<FrameworkElement>(h) else { continue };
             let Ok(groups) = VisualStateManager::GetVisualStateGroups(&root) else { continue };
-            let mut watch = Watch { current: vec![], _events: vec![] };
+            let mut watch = Watch { bar, current: vec![], _events: vec![] };
             for i in 0..groups.Size().unwrap_or(0) {
                 let Ok(group) = groups.GetAt(i) else { continue };
                 let index = watch.current.len();
@@ -1114,12 +1435,16 @@ impl State {
     }
 
     fn state_changed(&mut self, control: Handle, group: usize, name: String) {
-        let Some(current) = self.watches.get_mut(&control).and_then(|w| w.current.get_mut(group)) else { return };
+        let around = self.ancestors(control).nth(1);
+        let Some(w) = self.watches.get_mut(&control) else { return };
+        // What a loading bar says is for the whole button.
+        let whole = around.filter(|_| w.bar).unwrap_or(control);
+        let Some(current) = w.current.get_mut(group) else { return };
         let means = |name: &str| css::State::ALL.map(|(_, s)| s.is_in(name));
         let same = means(current) == means(&name);
         *current = name;
         if !same {
-            self.style_subtree(control, &mut HashSet::new());
+            self.style_subtree(whole, &mut HashSet::new());
         }
     }
 
@@ -1150,6 +1475,12 @@ impl State {
 
     fn plate(&self, surface: Handle) -> Option<Handle> {
         let parent = self.nodes.get(&self.nodes.get(&surface)?.parent)?;
+        if self.name_of(surface) == SECOND {
+            // The one of the button comes before it, so only its neighbor can be its own.
+            let at = parent.children.iter().position(|c| *c == surface)?;
+            let before = *parent.children.get(at.checked_sub(1)?)?;
+            return (self.plates.contains_key(&surface) && self.name_of(before).is_empty() && self.is_a(before, "Border")).then_some(before);
+        }
         parent.children.iter().copied().take_while(|c| *c != surface).find(|c| {
             self.nodes.get(c).is_some_and(|n| n.name.is_empty() && short_type(&n.ty) == "Border")
         })
@@ -1176,10 +1507,59 @@ impl State {
         _ = border.SetIsHitTestVisible(false);
         children.InsertAt(at, &border).ok()?;
         let radius = self.radius(surface);
-        self.plates.insert(surface, Plate { panel, border, radius });
+        // With a second window Windows makes room for it, and hides it again when the window is closed.
+        let sync = move || _ = ui::post(move |s| s.follow(surface));
+        let watch = Listener::new(&box_, UIElement::VisibilityProperty(), sync);
+        let sized = box_.SizeChanged(move |_, _| sync()).ok();
+        self.plates.insert(surface, Plate { panel, border, _sized: sized, _watch: watch, radius });
         // XAML has reported the new element by now.
         self.drain();
+        self.follow(surface);
         Some(())
+    }
+
+    /// The same for a box of Windows' own, which stays as big as ever when there is a second window.
+    fn use_plate(&mut self, surface: Handle) -> Option<()> {
+        if self.followers.contains_key(&surface) || self.plates.contains_key(&surface) {
+            return None;
+        }
+        let plate: FrameworkElement = self.element(self.plate(surface)?)?;
+        let margin = plate.Margin().ok()?;
+        let sized = self.element::<FrameworkElement>(surface)?.SizeChanged(move |_, _| _ = ui::post(move |s| s.follow(surface))).ok();
+        self.followers.insert(surface, (sized, plate, margin));
+        self.follow(surface);
+        Some(())
+    }
+
+    /// Keeps a box of ours where the one it lies beneath is.
+    fn follow(&mut self, surface: Handle) {
+        if self.within {
+            return;
+        }
+        let Some(plate) = self.plate(surface) else { return };
+        let (Some(from), Some(to)) = (self.element::<FrameworkElement>(surface), self.element::<FrameworkElement>(plate)) else { return };
+        let free = |h| self.applied(h, "Margin").is_none() && self.applied(h, "Width").is_none();
+        if free(surface) && free(plate) {
+            _ = (|| {
+                if !from.Width()?.is_nan() {
+                    to.SetWidth(from.Width()?)?;
+                    to.SetHorizontalAlignment(from.HorizontalAlignment()?)?;
+                    return to.SetMargin(from.Margin()?);
+                }
+                // The margin is animated and reads as the one before, so it is worked out from where the two are drawn.
+                let own = Rect { x: 0.0, y: 0.0, width: from.ActualWidth()? as f32, height: from.ActualHeight()? as f32 };
+                let r = from.cast::<UIElement>()?.TransformToVisual(&to.cast::<UIElement>()?)?.TransformBounds(own)?;
+                let (w, h, m) = (to.ActualWidth()?, to.ActualHeight()?, to.Margin()?);
+                if own.width > 0.0 && w > 0.0 {
+                    let (x, y, right, bottom) = (f64::from(r.x), f64::from(r.y), f64::from(r.x + r.width), f64::from(r.y + r.height));
+                    to.SetMargin(Thickness { left: m.left + x, top: m.top + y, right: m.right + w - right, bottom: m.bottom + h - bottom })?;
+                }
+                windows_core::Result::Ok(())
+            })();
+        }
+        if self.applied(surface, "Visibility").is_none() && self.applied(plate, "Visibility").is_none() {
+            _ = from.cast::<UIElement>().and_then(|e| e.Visibility()).and_then(|v| to.cast::<UIElement>()?.SetVisibility(v));
+        }
     }
 
     /// The corners Windows gives an element, as CSS.
@@ -1208,18 +1588,18 @@ impl State {
     fn drop_plates(&mut self) {
         let unused: Vec<_> = self.plates.keys().copied().filter(|s| !self.wants_plate(*s)).collect();
         for p in unused.iter().filter_map(|s| self.plates.remove(s)) {
-            let mut at = 0;
-            if let Ok(children) = p.panel.Children()
-                && children.IndexOf(&p.border, &mut at).unwrap_or(false)
-            {
-                _ = children.RemoveAt(at);
-            }
+            remove_from(&p.panel, &p.border);
+        }
+        let unused: Vec<_> = self.followers.keys().copied().filter(|s| !self.wants_plate(*s)).collect();
+        for (_, plate, margin) in unused.iter().filter_map(|s| self.followers.remove(s)) {
+            _ = plate.SetMargin(margin);
         }
     }
 
     /// Whether any state of its button has a box of its own.
     fn wants_plate(&self, surface: Handle) -> bool {
-        let button = self.ancestors(surface).find(|a| self.nodes.get(a).is_some_and(|n| is_button(&n.ty)));
+        // The second one is styled by itself.
+        let button = self.ancestors(surface).find(|a| self.nodes.get(a).is_some_and(|n| is_button(&n.ty))).filter(|_| self.name_of(surface) != SECOND);
         [Some(surface), button].into_iter().flatten().any(|h| {
             self.sheet.cascade(&View(self, h, States::All)).iter().any(|d| map::is_box(&d.name))
         })
@@ -1255,7 +1635,59 @@ impl State {
             let button = self.ancestors(h).find(|a| self.nodes.get(a).is_some_and(|n| is_button(&n.ty)));
             let surface = button.and_then(|b| self.surface(b, 4));
             let boxes = |h: Handle| of(h).filter(|d| map::is_box(&d.name) || d.name == "transition");
+            let second = self.nodes.get(&node.parent).and_then(|p| {
+                let at = p.children.iter().position(|c| *c == h)?;
+                p.children.get(at + 1).copied().filter(|s| self.name_of(*s) == SECOND && self.plate(*s) == Some(h))
+            });
             match (button, surface) {
+                // Beneath the second background of an app with several windows, it takes all that is said of it.
+                _ if second.is_some() => {
+                    let s = second.unwrap_or_default();
+                    if let Some(value) = self.plates.get(&s).and_then(|p| p.radius.clone()) {
+                        usual.push(Decl { name: "border-radius".into(), value, ..Decl::default() });
+                    }
+                    parts.extend(of(s));
+                    // Windows' own border is there without being asked for.
+                    if let Some(d) = parts.iter().find(|d| d.name == "border-color") {
+                        usual.push(Decl { name: "border-width".into(), value: "1px".into(), line: d.line, important: false });
+                    }
+                }
+                _ if &*node.name == SECOND => {
+                    let ours = self.plate(h).is_some();
+                    let background = |states| self.sheet.cascade(&View(self, h, states)).into_iter().rfind(|d| d.name.starts_with("background"));
+                    let now = background(States::Current);
+                    if ours && now.is_some_and(|d| map::is_clear(&d.value) || Some(d) != background(States::None)) {
+                        hidden = Some(Decl { name: "opacity".into(), value: "0".into(), line: now.map_or(0, |d| d.line), important: true });
+                    }
+                    let own: Vec<_> = own.collect();
+                    // Two borders, one over the other, would both be seen.
+                    if ours && let Some(d) = own.iter().find(|d| d.name.starts_with("border") && d.name != "border-radius") {
+                        usual.push(Decl { name: "border-width".into(), value: "0px".into(), line: d.line, important: false });
+                    }
+                    parts.extend(own.into_iter().filter(|d| !ours || !(map::is_box(&d.name) || d.name == "transition") || d.name == "border-radius"));
+                }
+                // Only the shape of the parts of a loading bar: for an error Windows animates the color within the brush
+                // they have, and with none there, or one of another kind, Explorer crashes. They take their colors from the whole.
+                _ if self.loading(h).is_some() => {
+                    let bar = self.loading(h).unwrap_or_default();
+                    parts.extend(of(bar).filter(|d| d.name == "border-radius"));
+                    // A stroke covers what is animated, and is never animated itself.
+                    if &*node.name != "ProgressBarTrack"
+                        && let Some(d) = of(bar).rfind(|d| d.name == "color").filter(|_| self.covers_loading(bar))
+                    {
+                        let height = self.element::<FrameworkElement>(bar).and_then(|e| e.ActualHeight().ok()).filter(|n| *n > 0.0).unwrap_or(3.0);
+                        parts.push(Decl { name: "border-width".into(), value: format!("{}px", height * 0.55), ..d.clone() });
+                        parts.push(Decl { name: "border-color".into(), ..d });
+                    }
+                }
+                _ if &*node.name == LOADING => {
+                    let plain = |d: &Decl| !map::is_box(&d.name) || d.name.starts_with("background") && (d.value == "none" || map::parse_color(&d.value).is_ok());
+                    parts.extend(own.filter(plain));
+                    if let Some(d) = parts.iter().find(|d| d.name == "height").cloned() {
+                        // Windows keeps it from being thinner than its own.
+                        usual.push(Decl { name: "min-height".into(), value: "0px".into(), ..d });
+                    }
+                }
                 _ if is_button(&node.ty) && self.surface(h, 4).is_some() => {
                     parts.extend(own.filter(|d| !map::is_box(&d.name)));
                 }
@@ -1280,8 +1712,8 @@ impl State {
                     parts.extend(boxes(b).chain(boxes(s)).chain(own));
                 }
                 _ => {
-                    if &*node.name == SEARCH_AREA {
-                        usual.extend(self.search_corners());
+                    if matches!(&*node.name, SEARCH_AREA | FOOTER_AREA) {
+                        usual.extend(self.corners_of("AcrylicBorder", &*node.name == SEARCH_AREA));
                     }
                     if &*node.name == "AcrylicOverlay" {
                         usual.extend(self.no_strip().into_iter().flatten());
@@ -1296,7 +1728,7 @@ impl State {
                     }
                 }
             }
-            parts.retain(|d| !map::is_inherited(&d.name));
+            parts.retain(|d| !map::is_inherited(&d.name) || &*node.name == LOADING && d.name == "color");
         }
 
         let mut out: Vec<Decl> = hidden.into_iter().chain(usual).collect();
@@ -1307,19 +1739,47 @@ impl State {
         out
     }
 
+    /// Whether the app of a button, or of a part of it, shows a loading bar.
+    fn is_loading(&self, h: Handle) -> bool {
+        self.loading_bar(h).is_some()
+    }
+
+    fn loading_bar(&self, h: Handle) -> Option<Handle> {
+        let button = std::iter::once(h).chain(self.ancestors(h)).find(|a| self.nodes.get(a).is_some_and(|n| is_button(&n.ty)));
+        self.children(button?).iter().flat_map(|c| self.children(*c)).copied().find(|c| self.name_of(*c) == LOADING)
+    }
+
+    /// The loading bar an element is a part of.
+    fn loading(&self, h: Handle) -> Option<Handle> {
+        let part = matches!(self.name_of(h), "ProgressBarTrack" | "DeterminateProgressBarIndicator" | "IndeterminateProgressBarIndicator" | "IndeterminateProgressBarIndicator2");
+        self.ancestors(h).take(5).find(|a| part && self.name_of(*a) == LOADING)
+    }
+
+    /// Whether the color of a loading bar is one made for the state its app is in. Then it has to cover the one Windows
+    /// shows for an error or a pause; the usual color leaves them.
+    fn covers_loading(&self, h: Handle) -> bool {
+        let color = |states| self.sheet.cascade(&View(self, h, states)).into_iter().rfind(|d| d.name == "color");
+        color(States::Current) != color(States::None)
+    }
+
     fn style(&mut self, h: Handle) {
         let Some(node) = self.nodes.get(&h) else { return };
-        if matches!(&*node.name, "BackgroundElement" | "BackgroundBorder") && self.plate(h).is_none() && self.wants_plate(h) {
-            _ = self.add_plate(h);
+        // The boxes of a button go in at once, or it would flash.
+        let may_add = !self.within || &*node.name != SECOND;
+        if may_add && matches!(&*node.name, "BackgroundElement" | "BackgroundBorder" | SECOND) && !self.followers.contains_key(&h) && !self.plates.contains_key(&h) && self.wants_plate(h) {
+            _ = if self.plate(h).is_none() { self.add_plate(h) } else { self.use_plate(h) };
         }
-        let mut decls = self.declarations(h);
+        let mut decls = if self.search { self.search_declarations(h) } else { self.declarations(h) };
         if self.start_menu {
             self.arrange(h, &mut decls);
-            if self.name_of(h) == SEARCH_AREA {
-                self.fit_strip();
+            if matches!(self.name_of(h), SEARCH_AREA | FOOTER_AREA) {
+                self.fit_rows();
             }
         }
-        let grown = self.grown(h, &mut decls);
+        if self.name_of(h) == MARK {
+            self.fit_marks(h, &mut decls);
+        }
+        let grown = if self.search { None } else { self.grown(h, &mut decls) };
         self.resolve_lengths(h, &mut decls);
         if decls.iter().any(|d| d.name == "line-height") {
             let own = decls.iter().find(|d| d.name == "font-size").and_then(|d| d.value.trim_end_matches("px").parse().ok());
@@ -1333,8 +1793,8 @@ impl State {
             return;
         }
         let (mut props, errors) = map::map(&decls.iter().collect::<Vec<_>>(), &node.ty);
-        if &*node.name == "RunningIndicator" {
-            map::hold_indicator(&mut props);
+        if &*node.name == MARK {
+            map::hold_indicator(&mut props, (6.0, 3.0));
         }
         if let Some((by, line)) = grown {
             if !props.iter().any(|p| p.name == map::TRANSFORM) {
@@ -1360,9 +1820,132 @@ impl State {
                 self.problems.insert((p.line, message));
             }
         }
-        if self.nodes.get(&h).is_some_and(|n| &*n.name == "RunningIndicator" && n.applied.contains_key("Width")) {
-            self.hold_width(h);
+        let held: &[&'static str] = match self.name_of(h) {
+            MARK => &["Width"],
+            "MainMenu" if self.start_menu => &["Width"],
+            "FrameRoot" if self.start_menu => &["MaxHeight"],
+            "MaxHeightEnforcer" if self.start_menu => &["Height"],
+            _ => &[],
+        };
+        for name in held {
+            if self.applied(h, name).is_some() {
+                self.hold(h, name);
+            }
         }
+    }
+
+    // ---- One mark for each window ------------------------------------------------------
+
+    /// With `count: windows`, draws under an app as many marks as it has windows. They have the name of Windows' own, so
+    /// that every rule for it is for them too, and that one is hidden.
+    fn fit_marks(&mut self, h: Handle, decls: &mut Vec<Decl>) -> Option<()> {
+        let take = |decls: &mut Vec<Decl>, name: &str| decls.iter().position(|d| d.name == name).map(|i| decls.remove(i));
+        let (count, gap) = (take(decls, "count"), take(decls, "gap"));
+        let parent = self.nodes.get(&h)?.parent;
+        // While XAML is at work only the look changes; the pass that follows adds what is missing.
+        if self.name_of(parent) == MARKS || self.within {
+            return None;
+        }
+        let most = count.as_ref().and_then(|d| map::count(&d.value)).unwrap_or(1);
+        let button = self.ancestors(h).find(|a| self.nodes.get(a).is_some_and(|n| is_button(&n.ty)))?;
+        let shown = self.element::<UIElement>(h)?.Visibility() == Ok(Visibility::Visible) || self.applied(h, "Visibility").is_some();
+        let count_now = if most > 1 && shown { map::windows_in(&self.title(button).unwrap_or_default()).min(most) } else { 1 };
+        let gap = gap.and_then(|mut d| {
+            d.value = units::to_pixels("gap", &d.value, &Sizes::default());
+            Some(f64::from(map::edges(&d.value)?[1].max(0.0)))
+        }).unwrap_or(3.0);
+        if most > 1 && !self.counted.contains_key(&h) {
+            let e: DependencyObject = self.element(button)?;
+            let listener = Listener::new(&e, AutomationProperties::NameProperty(), move || _ = ui::post(move |s| s.style(h)))?;
+            self.counted.insert(h, listener);
+        } else if most <= 1 {
+            self.counted.remove(&h);
+        }
+        if (count_now < 2 || self.marks.get(&h).is_some_and(|m| m.count != count_now || m.gap != gap))
+            && let Some(m) = self.marks.remove(&h)
+        {
+            remove_from(&m.panel, &m.holder);
+            self.drain();
+        }
+        if count_now < 2 {
+            return None;
+        }
+        if !self.marks.contains_key(&h) {
+            self.add_marks(h, parent, count_now, gap)?;
+        }
+        self.follow_mark(h);
+        decls.retain(|d| d.name != "opacity");
+        decls.push(Decl { name: "opacity".into(), value: "0".into(), line: count?.line, important: true });
+        Some(())
+    }
+
+    fn add_marks(&mut self, h: Handle, parent: Handle, count: usize, gap: f64) -> Option<()> {
+        // They start from what Windows gives to its own mark, and not from what a style made of it.
+        for name in self.nodes.get(&h)?.applied.keys().cloned().collect::<Vec<_>>() {
+            self.restore(h, &name);
+        }
+        let from: FrameworkElement = self.element(h)?;
+        let panel: Panel = self.element(parent)?;
+        let row = StackPanel::new().ok()?;
+        row.SetOrientation(Orientation::Horizontal).ok()?;
+        row.cast::<IStackPanel4>().ok()?.SetSpacing(gap).ok()?;
+        let inside = row.cast::<Panel>().ok()?.Children().ok()?;
+        for _ in 0..count {
+            let mark = Rectangle::new().ok()?;
+            let own: Option<Rectangle> = from.cast().ok();
+            if let Some(own) = &own {
+                _ = own.RadiusX().and_then(|r| mark.SetRadiusX(r));
+                _ = own.RadiusY().and_then(|r| mark.SetRadiusY(r));
+            }
+            let mark: FrameworkElement = mark.cast().ok()?;
+            self.named += 1;
+            _ = mark.SetName(&format!("{OWN_MARK}{}", self.named));
+            _ = from.Height().and_then(|n| mark.SetHeight(n));
+            inside.Append(&mark.cast::<UIElement>().ok()?).ok()?;
+        }
+        let holder: FrameworkElement = row.cast().ok()?;
+        holder.SetName(&format!("{OWN_ROW}{}", self.named)).ok()?;
+        _ = from.Margin().and_then(|m| holder.SetMargin(m));
+        _ = from.HorizontalAlignment().and_then(|a| holder.SetHorizontalAlignment(a));
+        _ = from.VerticalAlignment().and_then(|a| holder.SetVerticalAlignment(a));
+        _ = Grid::GetRow(&from).and_then(|n| Grid::SetRow(&holder, n));
+        _ = Grid::GetColumn(&from).and_then(|n| Grid::SetColumn(&holder, n));
+        _ = Grid::GetRowSpan(&from).and_then(|n| Grid::SetRowSpan(&holder, n));
+        _ = Grid::GetColumnSpan(&from).and_then(|n| Grid::SetColumnSpan(&holder, n));
+        let holder: UIElement = holder.cast().ok()?;
+        holder.SetIsHitTestVisible(false).ok()?;
+        let sync = move || _ = ui::post(move |s| _ = s.follow_mark(h));
+        let restyle = move || _ = ui::post(move |s| s.style(h));
+        let watch = [Listener::new(&from, FrameworkElement::WidthProperty(), sync), Listener::new(&from, Shape::FillProperty(), sync), Listener::new(&from, UIElement::VisibilityProperty(), restyle)];
+        let children = panel.Children().ok()?;
+        let mut at = 0;
+        children.IndexOf(&from.cast::<UIElement>().ok()?, &mut at).ok()?.then_some(())?;
+        children.InsertAt(at + 1, &holder).ok()?;
+        self.marks.insert(h, Marks { panel, holder, count, gap, _watch: watch.into_iter().flatten().collect() });
+        // XAML has reported the new elements by now.
+        self.drain();
+        Some(())
+    }
+
+    /// Where the style says nothing, the marks look like the one of Windows, which changes as the app comes to the front.
+    fn follow_mark(&mut self, h: Handle) -> Option<()> {
+        let m = self.marks.get(&h)?;
+        let from: FrameworkElement = self.element(h)?;
+        let fill = from.cast::<Shape>().ok()?.Fill().ok();
+        let count = m.count as f64;
+        // All of them stay within their button.
+        let width = from.Width().ok()?.min((34.0 - m.gap * (count - 1.0)) / count).max(3.0);
+        let holder = self.nodes.get(&self.nodes.get(&h)?.parent)?.children.iter().copied().find(|c| self.name_of(*c) == MARKS && self.children(*c).len() == m.count)?;
+        for mark in self.children(holder) {
+            let Some(e) = self.element::<FrameworkElement>(*mark) else { continue };
+            if self.applied(*mark, "Width").is_none() {
+                _ = e.SetWidth(width);
+            }
+            if self.applied(*mark, "Fill").is_none() {
+                _ = e.cast::<Shape>().and_then(|e| e.SetFill(fill.as_ref()));
+            }
+        }
+        Some(())
     }
 
     /// A picture with another size in some state, such as an icon under the pointer. A new size would take its place at
@@ -1403,41 +1986,51 @@ impl State {
         by.map(|by| (by.max(0.0), line))
     }
 
-    /// Windows sets the width of a running dot anew whenever its app comes to the front or leaves.
-    fn hold_width(&mut self, h: Handle) {
-        if self.widths.contains_key(&h) {
+    /// Windows sets some sizes anew, such as the width of a running dot whenever its app comes to the front or leaves.
+    fn hold(&mut self, h: Handle, name: &'static str) {
+        if self.held.contains_key(&(h, name)) {
             return;
         }
         let Some(e) = self.element::<FrameworkElement>(h) else { return };
-        let changed = DependencyPropertyChangedCallback::new(move |_, _| {
-            ui::post(move |s| s.retake_width(h));
-        });
-        let token = FrameworkElement::WidthProperty()
-            .and_then(|p| e.cast::<IDependencyObject2>()?.RegisterPropertyChangedCallback(&p, &changed));
-        if let Ok(token) = token {
-            self.widths.insert(h, (e, token));
+        let property = match name {
+            "Width" => FrameworkElement::WidthProperty(),
+            "Height" => FrameworkElement::HeightProperty(),
+            _ => FrameworkElement::MaxHeightProperty(),
+        };
+        if let Some(listener) = Listener::new(&e, property, move || _ = ui::post(move |s| s.retake(h, name))) {
+            self.held.insert((h, name), Held { e, tries: (std::time::Instant::now(), 0), _watch: listener });
+            // Windows can have answered already.
+            ui::post(move |s| s.retake(h, name));
         }
     }
 
-    fn release_width(&mut self, h: Handle) {
-        if let Some((e, token)) = self.widths.remove(&h)
-            && let (Ok(p), Ok(e)) = (FrameworkElement::WidthProperty(), e.cast::<IDependencyObject2>())
-        {
-            _ = e.UnregisterPropertyChangedCallback(&p, token);
-        }
-    }
-
-    fn retake_width(&mut self, h: Handle) {
-        let Some(kind) = self.kind(h, "Width") else { return };
-        let Some((e, _)) = self.widths.get(&h) else { return };
-        let Some(a) = self.nodes.get_mut(&h).and_then(|n| n.applied.get_mut("Width")) else { return };
+    fn retake(&mut self, h: Handle, name: &'static str) {
+        let Some(kind) = self.kind(h, name) else { return };
+        let Some(Held { e, tries, .. }) = self.held.get_mut(&(h, name)) else { return };
+        let Some(a) = self.nodes.get_mut(&h).and_then(|n| n.applied.get_mut(name)) else { return };
         let Value::Text { text, .. } = &a.value else { return };
-        if let (Ok(now), Ok(ours)) = (e.Width(), text.parse::<f64>())
+        let now = match name {
+            "Width" => e.Width(),
+            "Height" => e.Height(),
+            _ => e.MaxHeight(),
+        };
+        if let (Ok(now), Ok(ours)) = (now, text.parse::<f64>())
             && (now - ours).abs() > 0.01
         {
             // What Windows wants now is what must come back when the style goes.
             a.original = Original::Text(kind.ty.clone(), now.to_string());
-            _ = e.SetWidth(ours);
+            if tries.0.elapsed().as_secs() > 0 {
+                *tries = (std::time::Instant::now(), 0);
+            }
+            tries.1 += 1;
+            if tries.1 > 20 {
+                return;
+            }
+            _ = match name {
+                "Width" => e.SetWidth(ours),
+                "Height" => e.SetHeight(ours),
+                _ => e.SetMaxHeight(ours),
+            };
         }
     }
 
@@ -1533,9 +2126,7 @@ impl State {
             }
             return;
         }
-        if name == "Width" {
-            self.release_width(h);
-        }
+        self.held.retain(|(held, what), _| (*held, *what) != (h, name));
         let Some(index) = self.kind(h, name).map(|k| k.index) else { return };
         // The icons of a folder are bound to its padding, and Windows can't say so: it reads as nothing, and nothing
         // would come back.
@@ -1562,7 +2153,9 @@ impl State {
         if name == "Visibility" {
             ui::wake_later();
         }
-        if hr.is_err() {
+        // A box of ours that has just been taken away has nothing to put back.
+        let gone = hr.0 as u32 == 0x8007_0490; // ERROR_NOT_FOUND
+        if hr.is_err() && !gone {
             let ty = self.nodes.get(&h).map_or("", |n| short_type(&n.ty)).to_string();
             server::emit(json!({ "t": "error", "message": format!("Non riesco a ripristinare {ty}.{name}: {hr:?}") }));
         }
@@ -1577,7 +2170,7 @@ impl State {
                 _ = e.SetWidth(width);
             }
         }
-        for (h, _) in self.nodes.iter().filter(|(_, n)| &*n.name == "RunningIndicator") {
+        for (h, _) in self.nodes.iter().filter(|(_, n)| &*n.name == MARK) {
             if let Some(e) = self.element::<FrameworkElement>(*h)
                 && let Ok(width) = e.Width()
                 && width > 0.0

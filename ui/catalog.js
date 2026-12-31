@@ -10,13 +10,14 @@ export const STATES = {
   pressed: ['Premuta', 'Premuto'],
   running: ['Aperta'],
   closed: ['Non aperta'],
+  multiple: ['Più finestre'],
   attention: ['Chiede attenzione'],
   error: ['Errore'],
   paused: ['In pausa'],
   completed: ['Completata'],
 };
-const APP = ['active', 'hover', 'pressed', 'running', 'closed', 'attention'];
-const DOT = ['active', 'hover', 'attention', 'error', 'paused', 'completed'];
+const APP = ['active', 'hover', 'pressed', 'running', 'closed', 'multiple', 'attention'];
+const DOT = ['active', 'hover', 'multiple', 'attention', 'error', 'paused', 'completed'];
 const TRAY = ['active', 'hover', 'pressed'];
 
 /** `TaskListButton #Icon` + `active` → `TaskListButton:active #Icon` */
@@ -36,7 +37,9 @@ export const CATALOG = [
   ['App', [
     { name: 'Pulsanti delle app', icon: 'app', sel: 'TaskListButton', hide: ['padding'], show: ['fill', 'glass', 'border', 'move', 'look'], single: true, states: APP, kids: [
       { name: 'Icone', icon: 'image', sel: 'TaskListButton #Icon', hide: ['space'], show: ['image', 'icon', 'move', 'look'], single: true, states: APP },
-      { name: 'Indicatore', icon: 'dot', sel: '#RunningIndicator', show: ['fill', 'border', 'size', 'look'], states: DOT },
+      { name: 'Indicatore', icon: 'dot', sel: '#RunningIndicator', show: ['fill', 'marks', 'border', 'size', 'look'], states: DOT },
+      { name: 'Secondo sfondo', icon: 'layers', sel: '#MultiWindowElement', hide: ['padding'], show: ['fill', 'border', 'size', 'look'], states: APP.slice(0, 3), away: true, note: 'Quando un’app ha due o più finestre' },
+      { name: 'Caricamento', icon: 'loading', sel: '#ProgressIndicator', hide: ['padding', 'glass'], show: ['load', 'corners', 'size', 'look'], states: ['error', 'paused'], away: true, note: 'Mentre un’app copia, scarica o installa' },
     ] },
     { name: 'Pulsante Start', icon: 'start', sel: '#LaunchListButton', hide: ['padding', 'space'], show: ['fill', 'glass', 'border', 'move', 'look'], states: APP.slice(0, 3), kids: [
       { name: 'Icona Start', icon: 'image', sel: '#LaunchListButton #Icon', hide: ['space'], show: ['icon', 'move', 'look'], states: APP.slice(0, 3) },
@@ -61,11 +64,10 @@ export const CATALOG = [
     { name: 'Mostra desktop', icon: 'desktop', sel: '#ShowDesktopStack', hide: ['glass', 'padding', 'place'], show: ['size', 'look'] },
   ]],
   ['Menu Start', [
-    { name: 'Sfondo del menu', icon: 'bar', sel: 'StartMenu #AcrylicBorder', show: ['fill', 'glass', 'border', 'look'], kids: [
-      { name: 'Tutti i testi', icon: 'text', sel: 'StartMenu', show: ['text'] },
-    ] },
-    { name: 'Fascia della ricerca', icon: 'band', sel: 'StartMenu #SearchArea', hide: ['size', 'space', 'place'], show: ['fill', 'glass', 'padding', 'look'], kids: [
-      { name: 'Campo di ricerca', icon: 'search', sel: 'StartMenu #SearchBoxToggleButton #BorderElement', show: ['fill', 'border', 'look'] },
+    { name: 'Opzioni generali', icon: 'gear', sel: 'StartMenu', show: ['menu', 'sections', 'text'], note: 'Valgono per tutto il menu' },
+    { name: 'Sfondo del menu', icon: 'bar', sel: 'StartMenu #AcrylicBorder', show: ['fill', 'glass', 'border', 'look'] },
+    { name: 'Contenitore della ricerca', icon: 'band', sel: 'StartMenu #SearchArea', hide: ['size', 'space', 'place'], show: ['fill', 'glass', 'border', 'padding', 'look'], kids: [
+      { name: 'Barra di ricerca', icon: 'search', sel: 'StartMenu #SearchBoxToggleButton #BorderElement', show: ['fill', 'border', 'size', 'padding', 'look'], usual: { padding: '7px 16px' } },
       { name: 'Icona di ricerca', icon: 'spark', sel: 'StartMenu #SearchIconOn, StartMenu #SearchIconOff', hide: ['size'], show: ['image', 'icon', 'move', 'look'], symbols: true, twins: true },
       { name: 'Testo della ricerca', icon: 'text', sel: 'StartMenu #PlaceholderText', show: ['text', 'look'] },
     ] },
@@ -85,12 +87,22 @@ export const CATALOG = [
       { name: 'Nomi', icon: 'text', sel: 'StartMenu #SeeAllButtonLabelTextblock', show: ['text', 'look'] },
       { name: 'Visualizzazione', icon: 'gear', sel: 'StartMenu #ViewSelectionButton', show: ['fill', 'border', 'look'] },
     ] },
-    { name: 'Riga in basso', icon: 'line', sel: 'StartMenu #RootPanel', show: ['fill', 'text', 'look'], kids: [
+    { name: 'Contenitore in basso', icon: 'foot', sel: 'StartMenu #FooterArea', hide: ['size', 'space', 'place'], show: ['fill', 'glass', 'border', 'padding', 'look'], kids: [
+      { name: 'Barra in basso', icon: 'line', sel: 'StartMenu #RootPanel', show: ['fill', 'border', 'size', 'padding', 'text', 'look'] },
       { name: 'Nome utente', icon: 'user', sel: 'StartMenu #UserTileNameText', show: ['text', 'look'] },
       { name: 'Pulsante di spegnimento', icon: 'power', sel: 'StartMenu NavigationPaneButton#PowerButton', show: ['fill', 'border', 'look'], states: ['hover', 'pressed'] },
     ] },
   ]],
 ];
+/** The parts of the Start menu that can be left out, each with everything that goes with it. */
+export const SECTIONS = [
+  ['Ricerca', 'search', ['StartMenu #SearchArea']],
+  ['App fissate', 'grid', ['StartMenu #PinnedList']],
+  ['Consigliati', 'clock', ['StartMenu #TopLevelSuggestionsRoot']],
+  ['Cartelle', 'folder', ['StartMenu CategoryControl', 'StartMenu #AllListHeading']],
+  ['Barra in basso', 'foot', ['StartMenu #FooterArea']],
+];
+
 /** All of them in one list. Those that hang from another know its name. */
 export const KINDS_LIST = CATALOG.flatMap(([, list]) => list.flatMap((k) => [k, ...(k.kids ?? []).map((kid) => Object.assign(kid, { of: k.name }))]));
 

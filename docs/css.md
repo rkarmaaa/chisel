@@ -15,13 +15,32 @@ Everything you can write in a style. You don't need it to begin: the editor writ
 ### States
 
 `:active` (the app in front, or a button whose panel is open), `:hover`, `:pressed`, `:running`, `:closed`,
-`:attention`, `:error`, `:paused`, `:completed`. They also work on the parts of a button: `#RunningIndicator:active`.
+`:multiple` (the app has two windows or more), `:attention`, `:error`, `:paused`, `:completed`. They also work on the parts
+of a button: `#RunningIndicator:active`.
 
 ```css
 TaskListButton { background: none; }
 TaskListButton:active { background: #3b6cf0; }
 TaskListButton:closed #Icon { opacity: .5; }
 ```
+
+### Open apps
+
+| Element | What it is |
+|---|---|
+| `#RunningIndicator` | the mark under an open app |
+| `#MultiWindowElement` | the second background, there when an app has two windows or more |
+| `#ProgressIndicator` | the bar an app shows, in place of the mark, while it copies, downloads or installs |
+
+```css
+#RunningIndicator { count: windows; gap: 3px; }   /* one mark for each window, 5 at most */
+#RunningIndicator { count: windows 8; }           /* 8 at most; up to 12 */
+#MultiWindowElement { background: #ffffff14; border-radius: 0px 8px 8px 0px; }
+#ProgressIndicator { color: AccentColor; background: #ffffff33; height: 4px; border-radius: 2px; }
+#ProgressIndicator:error { color: #ff5a4f; }
+```
+
+In the loading bar `color` is the part that moves and `background` the track beneath it. The track takes plain colors only.
 
 ### Start menu
 
@@ -33,15 +52,38 @@ StartMenu #AcrylicBorder { background: #111111dd; border-radius: 24px; }
 StartMenu #PinnedList GridViewItem:hover #ContentBorder { background: #ffffff22; }
 ```
 
-`#SearchArea` is the strip behind the search box, and `#AcrylicOverlay` everything below it:
+The menu as a whole has a size of its own:
+
+```css
+StartMenu {
+  height: fit-content;   /* as tall as what it holds, or a length */
+  min-height: 400px;
+  max-height: 80vh;
+  width: 720px;
+}
+```
+
+It never gets taller than the room above the taskbar, nor less than 200px. In here `vh` and `vw` are the screen.
+
+`#SearchArea` is the strip behind the search box, `#FooterArea` the one behind the bar at the bottom. Both reach the edges of
+the menu. `#AcrylicOverlay` is everything below the search box:
 
 ```css
 StartMenu #SearchArea { background: #0a0a0a; }
+StartMenu #SearchBoxToggleButton #BorderElement { padding: 10px 20px; border-radius: 18px; }
+StartMenu #FooterArea { background: #0a0a0a; padding: 8px 32px; }
+StartMenu #RootPanel { background: #ffffff0a; border-radius: 8px; padding: 0px 12px; }
 StartMenu #SearchIconOn, StartMenu #SearchIconOff { icon: symbol(spark, AccentColor); }
 ```
 
 With no background at all (`background: none`) the strip goes away: `#AcrylicOverlay` then stops lightening what is below it,
 unless it has a background of its own.
+
+What you give to the search box, its icon, its text and the strip also holds while you type and see the results, which
+Windows shows in another window. There only the style of the box itself applies, not its states.
+
+`display: none` takes a part away with the room it had: `#SearchArea`, `#PinnedList`, `#TopLevelSuggestionsRoot`,
+`CategoryControl` with `#AllListHeading`, `#FooterArea`.
 
 Windows spreads the room in the menu over many elements, so Chisel understands these in its own way:
 
@@ -81,6 +123,7 @@ the states of the same element, unless those are `!important` too.
 - **Border:** `border`, `border-color`, `border-width`, `border-radius`
 - **Text:** `color`, `font-family`, `font-size`, `line-height` (`1.4`, `20px`, `normal`), `font-weight`, `font-style`, `letter-spacing`, `text-align`
 - **Size and space:** `width`, `height`, `min-*`, `max-*`, `margin`, `padding`, `gap`
+- **Marks of an open app:** `count` (`1`, `windows`, `windows 8`), only for `#RunningIndicator`
 - **Look:** `opacity`, `display`, `visibility`, `scale`, `translate`, `rotate`, `transform-origin`
 - **Transition:** `transition`, see below
 - **Pictures and content:** `icon: url("C:/icons/app.png")` (SVG too), `icon: symbol(lens, #ffffff)`, `content: "text"`

@@ -119,25 +119,27 @@ fn run(args: &[String]) -> Result<(), String> {
     startup::stop_when_asked();
 
     let bar = Arc::new(Link::new(Target::Taskbar));
-    let start_menu = Arc::new(Link::new(Target::Start));
+    // A style that leaves the Start menu and its search alone costs them nothing.
+    let now = std::fs::read_to_string(&file).unwrap_or_default();
+    let others: Vec<_> = [Target::Start, Target::Search].into_iter().filter(|t| Link::is_for(*t, &now)).map(|t| Arc::new(Link::new(t))).collect();
     let css = {
         let file = file.clone();
         move || if tray::is_paused() { Some(String::new()) } else { std::fs::read_to_string(&file).ok() }
     };
     let apply = {
-        let (bar, start_menu) = (bar.clone(), start_menu.clone());
+        let (bar, others) = (bar.clone(), others.clone());
         move || {
             if let Some(css) = css() {
                 bar.send_css(&css);
-                start_menu.send_css(&css);
+                others.iter().for_each(|o| _ = o.send_css(&css));
             }
         }
     };
-    // A style that leaves the Start menu alone costs it nothing.
-    if std::fs::read_to_string(&file).is_ok_and(|css| css.contains("StartMenu")) {
+    for other in others {
         let apply = apply.clone();
         std::thread::spawn(move || {
-            hold(&start_menu, apply, "Il menu Start si è chiuso due volte di fila, quindi ho sospeso il tuo stile.");
+            let what = if other.is(Target::Start) { "Il menu Start si è chiuso" } else { "La ricerca si è chiusa" };
+            hold(&other, apply, &format!("{what} due volte di fila, quindi ho sospeso il tuo stile."));
         });
     }
     let style = file.clone();
@@ -211,9 +213,11 @@ fn hold(link: &Link, apply: impl Fn(), why_paused: &str) -> String {
 
 /// Sends each argument as one message and prints the replies. Useful while working on the tap.
 fn probe(messages: &[String]) -> Result<(), String> {
-    let start = messages.first().is_some_and(|m| m == "start");
-    let messages = &messages[start as usize..];
-    let target = if start { tap::Target::Start } else { tap::Target::Taskbar };
+    let (target, messages) = match messages.first().map(String::as_str) {
+        Some("start") => (Target::Start, &messages[1..]),
+        Some("search") => (Target::Search, &messages[1..]),
+        _ => (Target::Taskbar, messages),
+    };
     let pipe = Arc::new(tap::connect(target).map_err(|e| e.message)?);
     let reader = pipe.clone();
     std::thread::spawn(move || _ = reader.read_lines(|l| println!("{l}")));

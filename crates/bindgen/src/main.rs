@@ -37,6 +37,11 @@ const TAP: &[&str] = &[
     "Windows.UI.Xaml.Controls.ContentPresenter",
     "Windows.UI.Xaml.Controls.FontIcon",
     "Windows.UI.Xaml.Shapes.Shape",
+    "Windows.UI.Xaml.Shapes.Rectangle",
+    "Windows.UI.Xaml.Controls.StackPanel",
+    "Windows.UI.Xaml.Controls.IStackPanel4",
+    "Windows.UI.Xaml.Controls.Orientation",
+    "Windows.UI.Xaml.Controls.Control",
     "Windows.UI.Xaml.Media.Animation.Storyboard",
     "Windows.UI.Xaml.Media.Animation.Timeline",
     "Windows.UI.Xaml.Media.Animation.TimelineCollection",
@@ -115,6 +120,8 @@ const HOST: &[&str] = &[
     "GetMessageW", "DispatchMessageW", "LoadIconW", "GetCursorPos", "SetForegroundWindow",
     "CreatePopupMenu", "AppendMenuW", "TrackPopupMenu", "DestroyMenu", "MF_STRING", "MF_CHECKED", "MF_SEPARATOR",
     "TPM_RETURNCMD", "TPM_RIGHTBUTTON", "TPM_BOTTOMALIGN",
+    // The search window runs in a container of its own, with other names for its pipes
+    "OpenProcessToken", "GetTokenInformation", "TokenAppContainerSid", "TOKEN_APPCONTAINER_INFORMATION", "ConvertSidToStringSidW", "ProcessIdToSessionId", "LocalFree",
     // Icons of apps, for the preview of the Start menu
     "SHCreateItemFromParsingName", "IShellItem", "IEnumShellItems", "IShellItemImageFactory", "BHID_EnumItems", "SIGDN_NORMALDISPLAY",
     "SIGDN_PARENTRELATIVEPARSING", "SIIGBF_ICONONLY", "GetDIBits", "GetObjectW", "BITMAP", "CreateCompatibleDC", "DeleteDC", "DeleteObject", "CoTaskMemFree",

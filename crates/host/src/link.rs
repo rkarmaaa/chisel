@@ -16,13 +16,26 @@ impl Link {
         Self { target, out: Mutex::default() }
     }
 
+    /// Whether a style has anything for this one. What it leaves alone costs nothing.
+    pub fn is_for(target: Target, css: &str) -> bool {
+        match target {
+            Target::Taskbar => true,
+            Target::Start => css.contains("StartMenu"),
+            Target::Search => css.contains("StartMenu") && ["#SearchArea", "#SearchBoxToggleButton", "#SearchIcon", "#PlaceholderText"].iter().any(|n| css.contains(n)),
+        }
+    }
+
+    pub fn is(&self, target: Target) -> bool {
+        self.target == target
+    }
+
     /// Queues a message. Never waits, so a busy Start menu can't hold up the taskbar.
     pub fn send(&self, message: String) -> bool {
         self.out.lock().unwrap().as_ref().is_some_and(|out| out.send(message).is_ok())
     }
 
     pub fn send_css(&self, css: &str) -> bool {
-        self.send(json!({ "t": "css", "text": accent::fill(css, &accent::read()), "start": self.target == Target::Start }).to_string())
+        self.send(json!({ "t": "css", "text": accent::fill(css, &accent::read()), "start": self.target == Target::Start, "search": self.target == Target::Search }).to_string())
     }
 
     /// Connects, then passes on what the other side says until it goes away.

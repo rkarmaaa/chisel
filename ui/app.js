@@ -1,9 +1,10 @@
-import { appName, CATALOG, KINDS_LIST, matches, short, STATES, withState } from './catalog.js';
+import { appName, CATALOG, KINDS_LIST, matches, SECTIONS, short, STATES, withState } from './catalog.js';
 import { codeEditor } from './code.js';
 import { formatStyle } from './format.js';
 import { icon } from './icons.js';
-import { accents, bezier, countUses, filterPart, force, forced, indentOf, locate, normalize, pieces, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables, timing, useTiming, withBorder, withFilter, words } from './sheet.js';
+import { accents, bezier, countUses, dropEmpty, filterPart, force, forced, indentOf, locate, normalize, pieces, reindent, removeVariable, renameVariable, resolve, rules, set, setIndent, setVariable, values, variables, timing, useTiming, withBorder, withFilter, words } from './sheet.js';
 import { AROUND, drawPreview, fitPreview } from './preview.js';
+import { drawAppPreview } from './app-preview.js';
 import { four, measures } from './box.js';
 import { readSymbol, SYMBOLS, symbolSvg } from './symbols.js';
 import { themeMenu } from './theme-menu.js';
@@ -73,6 +74,7 @@ const on = {
   update: (m) => drawUpdate(m.update),
   accent(m) {
     Object.assign(accents, m.colors);
+    drawApp();
     drawVariables();
     syncControls();
     themes?.draw();
@@ -109,6 +111,7 @@ const on = {
     nodes = answers.flatMap((a) => a.nodes);
     if (m.start) findTargets();
     drawKinds();
+    if (!m.start) drawApp();
     if (!kind) return m.start ? undefined : openView();
     drawHead();
     if (!props.length) askProps();
@@ -182,6 +185,7 @@ function replaceText(next, remember = true, own = false) {
   drawVariables();
   syncControls();
   drawStyled();
+  drawApp();
   themes?.draw();
 }
 
@@ -594,7 +598,9 @@ function choose(k, only = null, when = null, vars = false) {
   drawProps();
   askProps();
   $('preview').hidden = !inStart();
+  $('app-preview').hidden = !inApp();
   if (inStart()) drawScene();
+  drawApp();
   askScene();
   visit();
 }
@@ -713,6 +719,39 @@ $('scene').onclick = (e) => {
   if (t) choose(t.k);
 };
 
+// ---- One app of the bar, drawn in every state
+
+const APPS = KINDS_LIST.find((k) => k.sel === 'TaskListButton');
+const LOADING = KINDS_LIST.find((k) => k.sel === '#ProgressIndicator');
+const SECOND = KINDS_LIST.find((k) => k.sel === '#MultiWindowElement');
+const inApp = () => kind === APPS || kind?.of === APPS.name;
+/** Where a drawing leads: to its state, or to the part that shows it when what is being styled has no such state. */
+function toState({ states, loading }) {
+  const when = states.find((s) => ['error', 'paused', 'attention', 'multiple', 'pressed', 'hover', 'active', 'closed'].includes(s)) ?? null;
+  if (loading) return [LOADING, when];
+  if (kind === SECOND && when === 'multiple') return [SECOND, null];
+  const k = kind === LOADING || (kind === SECOND && when === null) ? APPS : kind;
+  if (when === null || k.states.includes(when)) return [k, when];
+  return when === 'multiple' ? [SECOND, null] : [APPS, when];
+}
+function drawApp() {
+  if (!inApp() || !$('app-preview').open) return;
+  const names = [...new Set(find('TaskListButton').map((b) => b.title && appName(b.title)).filter(Boolean))];
+  drawAppPreview($('app-states'), {
+    text, app, picture: app ?? names[0], many: kind === SECOND, bar: find('#BackgroundFill')[0]?.r?.[3],
+    isNow: (t) => {
+      const [k, when] = toState(t);
+      return k === kind && when === state;
+    },
+    choose(t, sel) {
+      const [k, when] = toState(t);
+      const part = KINDS_LIST.find((k) => k.sel === sel) ?? k;
+      choose(part, part.single ? app : null, part.states.includes(when) ? when : null);
+    },
+  });
+}
+$('app-preview').ontoggle = drawApp;
+
 function askProps() {
   const e = example();
   if (e?.h) send({ t: 'props', h: e.h, start: e.start });
@@ -723,8 +762,8 @@ function drawHead() {
   $('name').textContent = kind.name;
   // Some are drawn twice, one for each state, and only one shows.
   const n = kind.twins ? 1 : visible(find(kind.sel)).length;
-  const many = n === 1 ? '1 elemento' : n ? `${n} elementi, stesso stile` : hides(kind.sel) ? 'Nascosto' : 'Ora non è sullo schermo';
-  $('count').textContent = kind.of ? `${kind.of} · ${many.toLowerCase()}` : many;
+  const many = kind.note ?? (n === 1 ? '1 elemento' : n ? `${n} elementi, stesso stile` : hides(kind.sel) ? 'Nascosto' : 'Ora non è sullo schermo');
+  $('count').textContent = kind.of ? `${kind.of} · ${many[0].toLowerCase()}${many.slice(1)}` : many;
   drawStates();
   $('only').hidden = !app;
   $('only').firstChild.textContent = `Stai modificando solo ${app}`;
@@ -762,6 +801,14 @@ $('reset').onclick = () => {
 // ---- Controls ------------------------------------------------------------------------------
 
 const GROUPS = {
+  menu: ['Dimensioni', [
+    { kind: 'height' },
+    { name: 'height', label: 'Altezza', icon: 'tall', kind: 'range', units: ['px', 'vh'], vertical: true, rest: () => sceneFrame()?.[3] ?? 0, when: () => heightNow() === 'fixed' },
+    { name: 'min-height', label: 'Minima', icon: 'down', kind: 'limit', units: ['px', 'vh'], vertical: true, hint: 'nessuna' },
+    { name: 'max-height', label: 'Massima', icon: 'up', kind: 'limit', units: ['px', 'vh'], vertical: true, hint: 'nessuna' },
+    { name: 'width', label: 'Larghezza', icon: 'wide', kind: 'range', units: ['px', 'vw'], rest: () => sceneFrame()?.[2] ?? 0 },
+  ]],
+  sections: ['Mostra', [{ kind: 'sections' }]],
   fill: ['Sfondo', [{ kind: 'fill', label: '' }]],
   glass: ['Effetti', [
     { name: 'backdrop-filter', label: 'Sfocatura', icon: 'blur', kind: 'filter', fn: 'blur', units: ['px'], rest: 0 },
@@ -779,6 +826,17 @@ const GROUPS = {
     { name: 'font-size', label: 'Dimensione', icon: 'text', kind: 'range', units: ['px', 'em', '%'], of: 'text', rest: 12, from: ['FontSize'] },
     { name: 'line-height', label: 'Interlinea', icon: 'leading', kind: 'range', units: ['', 'px', '%'], rest: () => textSize() * 1.33 },
     { name: 'font-weight', label: 'Peso', icon: 'weight', kind: 'range', step: 100, rest: 400 },
+  ]],
+  load: ['Colori', [
+    { name: 'color', label: 'Barra', icon: 'drop', kind: 'color', from: ['Foreground'] },
+    { name: 'background', label: 'Binario', icon: 'line', kind: 'color', from: ['Background'] },
+  ]],
+  marks: ['Finestre', [
+    { name: 'count', label: 'Uno per finestra', icon: 'copies', kind: 'marks' },
+    { name: 'gap', label: 'Distanza', icon: 'wide', kind: 'range', units: ['px', 'em'], rest: 2, when: () => marksNow() },
+  ]],
+  corners: ['Bordo', [
+    { name: 'border-radius', label: 'Angoli', icon: 'corner', kind: 'range', units: ['px', '%', 'em'], of: 'own', from: ['corners'] },
   ]],
   image: ['Immagine', [
     { name: 'icon', label: 'Simbolo', icon: 'spark', kind: 'symbol', only: 'symbols' },
@@ -860,7 +918,7 @@ function drawControls() {
   $('controls').replaceChildren(
     ...Object.keys(GROUPS).filter(offered).map((g) => {
       const [title, fields] = GROUPS[g];
-      const inside = el('div', { className: 'fields' }, ...fields.filter((f) => !f.only || kind[f.only]).flatMap((f) => (f.kind === 'fill' ? fillEditor() : [field(f)])));
+      const inside = el('div', { className: 'fields' }, ...fields.filter((f) => !f.only || kind[f.only]).flatMap((f) => WHOLE[f.kind]?.() ?? [field(f)]));
       return el('section', { className: 'line' }, el('h3', { textContent: title }), inside, forceBox(g, title));
     }),
   );
@@ -910,6 +968,7 @@ function field(shared) {
     const raw = rawOf(f, own);
     const set = sync(now[f.name], raw);
     r.classList.toggle('set', set && own[f.name] !== undefined);
+    if (f.when) r.hidden = !f.when();
     tagVariable(r, label, raw, f.kind);
   });
   return r;
@@ -954,7 +1013,8 @@ function syncBox(now = latest?.[0], own = latest?.[1]) {
   $('box').hidden = !!localStorage.boxOff || !size?.[0] || !props.length || !now;
   if ($('box').hidden) return;
   const layer = (name, from, edit) => {
-    const windows = current(from)?.split(',');
+    const windows = kind.usual?.[name] ? null : current(from)?.split(',');
+    now = { ...(kind.usual?.[name] && { [name]: kind.usual[name] }), ...now };
     if (now[name] === undefined && !windows) return null;
     // XAML starts from the left, CSS from the top. A shape has one value for every side.
     const css = four(now[name] ?? (windows.length > 1 ? [1, 2, 3, 0].map((i) => `${windows[i]}px`).join(' ') : `${windows[0]}px`));
@@ -996,7 +1056,9 @@ function textSize() {
 function worth(unit, f) {
   const path = example()?.path ?? [];
   const side = f.vertical ? 1 : 0;
-  const view = sizeOf(path.find((n) => n.ty !== 'StartMenu' && n.r?.[2] > 0));
+  // The Start menu as a whole is not an element: its window is.
+  const window = kind?.sel === 'StartMenu' ? answers[1].nodes.find((n) => n.path.length === 2 && n.r?.[2] > 0) : path.find((n) => n.ty !== 'StartMenu' && n.r?.[2] > 0);
+  const view = sizeOf(window);
   if (/^[sld]?v[wh]$/.test(unit)) return (view?.[unit.endsWith('h') ? 1 : 0] || 100) / 100;
   if (f.name === 'line-height' && unit !== 'px') return textSize() / (unit === '%' ? 100 : 1);
   if (unit === 'em' || unit === 'rem') return 14;
@@ -1054,6 +1116,8 @@ function number(box, f, write) {
     const variable = typed.match(/^(?:var\()?(--[\w\p{L}-]+)\)?$/u)?.[1];
     if (variable) (f.put ?? write)(`var(${variable})`);
     else if (!typed) n.closest('.field')?.clear?.();
+    // Its unit is shown beside it.
+    else if (measure(typed)) n.value = measure(typed).n;
     syncControls();
     drawVariables();
   };
@@ -1062,7 +1126,7 @@ function number(box, f, write) {
     e.preventDefault();
     const step = f.step ?? { '': 0.1, em: 0.1, turn: 0.05, rad: 0.1, ms: 10, s: 0.05 }[unit] ?? 1;
     const by = step * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1) * way;
-    n.value = within(+((measure(n.value)?.n ?? 0) + by).toFixed(3));
+    n.value = within(+((measure(n.value)?.n ?? inUnit(f.start?.() ?? 0, unit, f)) + by).toFixed(3));
     put(+n.value);
   };
   n.onkeydown = (e) => {
@@ -1084,6 +1148,7 @@ function number(box, f, write) {
   /** Shows a CSS value, or a plain number in the unit that suits the field. */
   return (value) => {
     if (document.activeElement === n) return;
+    if (value === null) return void (n.value = '');
     let m = measure(value) ?? { n: 0, unit: '' };
     if (typeof value === 'number') {
       const u = usualUnit(f);
@@ -1269,6 +1334,33 @@ const KINDS = {
       },
     };
   },
+  // A least or a most, which most of the time isn't there.
+  limit(f, box, id) {
+    const show = number(box, { ...f, id, start: () => sceneFrame()?.[3] }, (v) => change(f.name, v));
+    box.querySelector('input').placeholder = f.hint;
+    return {
+      sync(v) {
+        show(measure(v) ? v : null);
+        return v !== undefined;
+      },
+    };
+  },
+  // `windows 5`: one mark for each window, up to so many.
+  marks(f, box, id) {
+    const input = el('input', { type: 'checkbox', id, ariaLabel: f.label, onchange: () => change(f.name, input.checked ? 'windows 5' : null) });
+    const most = el('span', { className: 'in' }, 'al massimo');
+    const show = number(most, { label: 'Quanti al massimo', max: 12 }, (v) => change(f.name, `windows ${Math.max(1, Math.round(parseFloat(v)))}`));
+    box.append(input, most);
+    return {
+      sync(v) {
+        const [on, n] = [/^windows\b/.test(v ?? ''), v?.split(/\s+/)[1] ?? '5'];
+        input.checked = on;
+        most.hidden = !on;
+        show(n);
+        return v !== undefined;
+      },
+    };
+  },
   // `repeat(4, 1fr)`: how many beside each other, all as wide.
   columns(f, box, id) {
     const count = (v) => v.match(/^repeat\(\s*(.+?)\s*,\s*1fr\s*\)$/)?.[1] ?? `${v.trim().split(/\s+/).length}`;
@@ -1286,6 +1378,7 @@ const KINDS = {
   part(f, box, id) {
     const windows = () => {
       // XAML starts from the left, CSS from the top.
+      if (kind.usual?.[f.name]) return kind.usual[f.name];
       const all = current(f.from)?.split(',') ?? [];
       return all.map((_, i) => `${all[[1, 2, 3, 0][i]]}px`).join(' ');
     };
@@ -1433,6 +1526,37 @@ const KINDS = {
     };
   },
 };
+
+const said = (name) => resolve(values(text, selector())[name] ?? values(text, kind.sel)[name], variables(text));
+const marksNow = () => /^windows\b/.test(said('count') ?? '');
+/** How the Start menu takes its height: from Windows, from what it holds, or from a number. */
+const heightNow = () => (/^(fit|min|max)-content$/.test(said('height') ?? '') ? 'fit' : measure(said('height')) ? 'fixed' : 'windows');
+
+function heightEditor() {
+  const ways = { windows: ['Di Windows', 'undo'], fit: ['Adatta al contenuto', 'ends'], fixed: ['Fissa', 'tall'] };
+  const tabs = el('span', { className: 'tabs', role: 'group', ariaLabel: 'Altezza del menu' }, ...Object.entries(ways).map(([way, [name, sign]]) => el('button', {
+    onclick: () => once(() => change('height', { windows: null, fit: 'fit-content', fixed: `${Math.round(sceneFrame()?.[3] ?? 800)}px` }[way])),
+  }, icon(sign), name.toLowerCase())));
+  tabs.dataset.prop = 'height';
+  live.push(() => [...tabs.children].forEach((b, i) => (b.ariaPressed = String(Object.keys(ways)[i] === heightNow()))));
+  return [tabs];
+}
+
+/** One box for each part of the Start menu. Those without a tick are hidden by a rule of their own. */
+function sectionsEditor() {
+  return SECTIONS.map(([name, sign, all]) => {
+    const input = el('input', { type: 'checkbox', onchange: () => once(() => replaceText(all.reduce((t, sel) => {
+      if (!input.checked) return set(t, sel, 'display', 'none');
+      const own = values(t, sel);
+      const next = own.display === 'none' ? set(t, sel, 'display', null) : t;
+      return dropEmpty(own.visibility === 'hidden' ? set(next, sel, 'visibility', null) : next, sel);
+    }, text))) });
+    live.push(() => (input.checked = !hides(all[0])));
+    return el('label', { className: 'field section' }, input, icon(sign), name);
+  });
+}
+/** Those that make more than one field. */
+const WHOLE = { fill: fillEditor, height: heightEditor, sections: sectionsEditor };
 
 /** `top left`, `bottom`, `10px 50%` → how far across and how far down. */
 function originOf(raw) {
@@ -1905,23 +2029,14 @@ function openMenu(f, field, label) {
 
   const choices = [];
   const more = (sign, name, detail, fill) => {
-    const b = menuItem(sign, name, () => open(true), detail);
+    const b = menuItem(sign, name, () => b.open(true), detail);
     b.append(icon('next'));
     b.ariaHasPopup = 'menu';
     b.ariaExpanded = 'false';
-    const open = (focus) => {
-      if (b.ariaExpanded !== 'true') {
-        sub.hidePopover();
-        sub.replaceChildren(...fill());
-        sub.showPopover();
-        b.ariaExpanded = 'true';
-        sub.opener = b;
-        beside(sub, b);
-      }
+    b.open = (focus) => {
+      openSub(b, fill);
       if (focus) (sub.querySelector('[aria-checked=true]') ?? sub.querySelector('button, input'))?.focus();
     };
-    b.onpointerenter = (e) => e.pointerType === 'mouse' && open(false);
-    b.open = () => open(true);
     choices.push(b);
   };
   if (takes) {
@@ -1957,7 +2072,7 @@ function openMenu(f, field, label) {
   const groups = [choices, own, rest].filter((g) => g.length);
   $('var-items').replaceChildren(el('p', { className: 'title', textContent: f.label.toLowerCase() }), ...groups.map((g) => el('div', { role: 'group' }, ...g)));
   if (!groups.length) $('var-items').append(el('p', { textContent: 'Scrivi un valore qui accanto' }));
-  for (const b of [...own, ...rest]) b.onpointerenter = () => sub.hidePopover();
+  closeSub();
   menu.showPopover();
   const at = label.getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(at.left - 6, innerWidth - menu.offsetWidth - 8))}px`;
@@ -2029,9 +2144,38 @@ function beside(menu, item) {
   menu.style.left = `${Math.max(8, x)}px`;
   menu.style.top = `${Math.max(8, Math.min(y, innerHeight - h - 8))}px`;
 }
-$('var-sub').addEventListener('toggle', (e) => {
-  if (e.newState === 'closed' && !$('var-sub').matches(':popover-open')) $('var-sub').opener?.setAttribute('aria-expanded', 'false');
-});
+// The second menu is ours to open and close (`popover=manual`): left to the browser it closed at the press of its own item,
+// and whether it was open was known only later. Which item it belongs to is told by `opener` alone.
+let aim; // the item the pointer rests on, until it is sure
+function openSub(item, fill) {
+  clearTimeout(aim);
+  const sub = $('var-sub');
+  if (sub.opener === item) return;
+  closeSub();
+  sub.replaceChildren(...fill());
+  sub.opener = item;
+  item.ariaExpanded = 'true';
+  sub.showPopover();
+  sub.scrollTop = 0;
+  beside(sub, item);
+}
+function closeSub() {
+  clearTimeout(aim);
+  const sub = $('var-sub');
+  if (sub.opener) sub.opener.ariaExpanded = 'false';
+  sub.opener = null;
+  if (sub.matches(':popover-open')) sub.hidePopover();
+}
+// On its way to the second menu the pointer crosses other items: only one it stops at counts.
+$('var-items').onpointermove = (e) => {
+  if (e.pointerType !== 'mouse') return;
+  const item = e.target.closest('button');
+  clearTimeout(aim);
+  if (!item || item === $('var-sub').opener) return;
+  aim = setTimeout(() => (item.open ? item.open(false) : closeSub()), $('var-sub').opener ? 160 : 60);
+};
+$('var-items').onpointerleave = $('var-sub').onpointerenter = () => clearTimeout(aim);
+$('var-menu').addEventListener('beforetoggle', (e) => e.target === $('var-menu') && e.newState === 'closed' && closeSub());
 $('var-menu').onkeydown = (e) => {
   const inSub = $('var-sub').contains(e.target);
   const [step, typing] = [{ ArrowDown: 1, ArrowUp: -1 }[e.key], e.target.matches('input')];
@@ -2041,11 +2185,12 @@ $('var-menu').onkeydown = (e) => {
     items[(items.indexOf(document.activeElement) + step + items.length) % items.length]?.focus();
   } else if (e.key === 'ArrowRight' && !inSub && e.target.open) {
     e.preventDefault();
-    e.target.open();
-  } else if (e.key === 'ArrowLeft' && inSub && !typing) {
+    e.target.open(true);
+  } else if (inSub && (e.key === 'Escape' || (e.key === 'ArrowLeft' && !typing))) {
+    // One step back, and not out of both.
     e.preventDefault();
     const { opener } = $('var-sub');
-    $('var-sub').hidePopover();
+    closeSub();
     opener.focus();
   }
 };

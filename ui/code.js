@@ -17,10 +17,11 @@ export const PROPERTIES = {
   border: ['none', '1px solid #3A3A3A'], 'border-color': ['AccentColor'], 'border-width': ['0px', '1px'], 'border-radius': ['8px', '50%'],
   color: ['AccentColor'], 'font-family': ['Segoe UI Variable', 'Bahnschrift', 'Cascadia Code', 'Consolas'], 'font-size': ['12px', '14px'], 'line-height': ['normal', '1.4', '20px'],
   'font-weight': ['300', '400', '600', '700'], 'font-style': [...NUMBERS.font, 'italic'], 'letter-spacing': ['0.05em'], 'text-align': ['left', 'center', 'right'],
-  width: NUMBERS.size, height: NUMBERS.size, 'min-width': [], 'min-height': [], 'max-width': ['none'], 'max-height': ['none'],
+  width: NUMBERS.size, height: [...NUMBERS.size, 'fit-content'], 'min-width': [], 'min-height': [], 'max-width': ['none'], 'max-height': ['none'],
   margin: NUMBERS.sides, padding: NUMBERS.sides, gap: ['4px'], 'grid-template-columns': ['repeat(4, 1fr)', 'repeat(3, 1fr)'],
   opacity: ['0.5', '1'], display: ['none', 'block'], visibility: ['hidden', 'visible'],
   transition: ['150ms', 'background 150ms', 'scale 200ms ease-out', 'scale 250ms cubic-bezier(0.34, 1.56, 0.64, 1)'], 'transform-origin': ['left top', '50% 100%'], scale: ['0.9', '1.1'], translate: ['0px -2px'], rotate: ['45deg'],
+  count: ['windows', 'windows 3', '1'],
   icon: ['url("")', ...Object.keys(SYMBOLS).map((s) => `symbol(${s}, #ffffff)`)], content: ['""'],
 };
 

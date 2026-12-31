@@ -73,6 +73,8 @@ pub enum State {
     /// The app has a window open.
     Running,
     Closed,
+    /// The app has two windows or more, which gives its button a second background.
+    Multiple,
     Attention,
     Error,
     Paused,
@@ -80,12 +82,13 @@ pub enum State {
 }
 
 impl State {
-    pub const ALL: [(&str, Self); 9] = [
+    pub const ALL: [(&str, Self); 10] = [
         ("active", Self::Active),
         ("hover", Self::Hover),
         ("pressed", Self::Pressed),
         ("running", Self::Running),
         ("closed", Self::Closed),
+        ("multiple", Self::Multiple),
         ("attention", Self::Attention),
         ("error", Self::Error),
         ("paused", Self::Paused),
@@ -94,16 +97,19 @@ impl State {
 
     /// Whether the name of a XAML visual state, like `ActivePointerOver`, means this state.
     pub fn is_in(self, visual: &str) -> bool {
-        let v = visual.strip_prefix("WindowSharing").unwrap_or(visual);
+        // `MultiWindowActive`, `WindowSharingActive` and `MultiWindowSharingActive` are active all the same.
+        let v = visual.strip_prefix("MultiWindow").unwrap_or(visual);
+        let v = v.strip_prefix("WindowSharing").or(v.strip_prefix("Sharing")).unwrap_or(v);
         match self {
             Self::Active => v.starts_with("Active") || v.starts_with("Checked"),
             Self::Hover => v.ends_with("PointerOver"),
             Self::Pressed => v.ends_with("Pressed"),
             Self::Running => v.ends_with("RunningIndicator") && !v.starts_with("No"),
             Self::Closed => v == "NoRunningIndicator",
+            Self::Multiple => visual.contains("MultiWindow") || visual.contains("AttentionMulti"),
             Self::Attention => v.contains("Attention") && !v.ends_with("Margin"),
-            Self::Error => v.starts_with("TaskError"),
-            Self::Paused => v.starts_with("TaskPaused"),
+            Self::Error => v.starts_with("TaskError") || matches!(v, "Error" | "IndeterminateError" | "UpdatingError"),
+            Self::Paused => v.starts_with("TaskPaused") || matches!(v, "Paused" | "IndeterminatePaused" | "UpdatingPaused"),
             Self::Completed => v.starts_with("TaskCompleted"),
         }
     }
@@ -562,6 +568,13 @@ mod tests {
         assert!(!is(State::Active, "InactiveNormal") && !is(State::Active, "Unchecked"));
         assert!(is(State::Running, "InactiveRunningIndicator") && !is(State::Running, "NoRunningIndicator"));
         assert!(!is(State::Attention, "RequestingAttentionMultiWindowMargin"));
+        for v in ["MultiWindowActive", "MultiWindowSharingActive"] {
+            assert!(is(State::Active, v) && is(State::Multiple, v), "{v}");
+        }
+        assert!(is(State::Hover, "MultiWindowPointerOver") && is(State::Multiple, "TaskErrorMultiWindow") && is(State::Multiple, "RequestingAttentionMulti"));
+        // Those of a loading bar.
+        assert!(is(State::Error, "UpdatingError") && is(State::Paused, "Paused") && !is(State::Error, "Updating"));
+        assert!(!is(State::Multiple, "ActiveNormal") && !is(State::Active, "MultiWindowNormal"));
         assert!(parse("A:foo { b: c }").errors[0].message.contains(":active"));
     }
 

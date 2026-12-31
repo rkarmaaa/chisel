@@ -58,6 +58,10 @@
       <button id="real" aria-pressed="false" title="Mostra il menu grande come sullo schermo">Dimensioni reali</button>
       <div id="scene"></div>
     </details>
+    <details id="app-preview" open hidden>
+      <summary>Anteprima degli stati <small>clicca uno stato, o un punto dell'app, per modificarlo.</small></summary>
+      <div id="app-states"></div>
+    </details>
     <div id="controls"></div>
     <section id="box" aria-label="Misure" hidden></section>
     <details id="single">
@@ -133,7 +137,7 @@
 
 <div id="var-menu" popover>
   <div id="var-items" role="menu" aria-label="Azioni del campo"></div>
-  <div id="var-sub" popover role="menu" aria-label="Variabili"></div>
+  <div id="var-sub" popover="manual" role="menu" aria-label="Variabili"></div>
 </div>
 <div id="unit-menu" popover role="listbox" aria-label="Unità"></div>
 

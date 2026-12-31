@@ -144,6 +144,13 @@ export function set(text, selector, name, value) {
   return `${text.slice(0, rule.open + 1)}\n${indent}${name}: ${value};\n${text.slice(rule.open + 1).replace(/^[ \t]*\n/, '')}`;
 }
 
+/** Takes a rule away once nothing is left in it, not even a comment. */
+export function dropEmpty(text, selector) {
+  const r = find(text, selector);
+  if (!r?.closed || text.slice(r.open + 1, r.close).trim()) return text;
+  return text.slice(0, r.start) + text.slice(r.close + 1).replace(/^\s*\n/, '');
+}
+
 // ---- Variables -----------------------------------------------------------------------------
 
 const roots = (text) => rules(text).filter((r) => r.selector === ':root');

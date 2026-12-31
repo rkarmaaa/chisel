@@ -83,6 +83,11 @@ Draw them in `ui/icons.js` on a 24px grid, stroke 1.7, round ends, no fill. Show
 - A curve is always shown by its own drawing (`curveIcon`), in the list as in the field.
 - Pointing at the drawing of the Start menu lights up what a click would choose, with its name. It goes by the places of
   the elements (`findTargets`), because many of them draw nothing.
+- An app of the bar is drawn in all its states at once (`ui/app-preview.js`), since the real one is in one at a time. It works
+  out the style with a cascade of its own, which must follow the one in `css.rs`. A click on a drawing leads to its state.
+- A submenu is opened and closed by our code alone (`popover="manual"`, `openSub` and `closeSub`), and only an item the
+  pointer rests on opens it. Left to the browser it closed at the press of its own item.
+- In the Start menu each strip that reaches the edges is a container, and what is drawn in it hangs from it.
 - Every change can be undone with Ctrl+Z, in the fields and in the code: there is a single history, in `app.js`.
 - Global variables are grouped by type: Windows' accent first and always there, then colors, sizes, times, text, custom.
 - A reload brings back the same element, state, panels, scroll and undo history, and no change is ever lost.
@@ -128,6 +133,16 @@ except looking for a new version of Chisel (`update.rs`), which the user can tur
 - The Start menu closes when the editor gets a click, and isn't redrawn while closed. `scene.rs` reads its elements and
   `ui/preview.js` draws them. A picture taken with `RenderTargetBitmap` never arrives while it is closed.
 - The strip behind the search box isn't an element of Windows': Chisel adds an empty one, `SearchArea`, and takes it away.
+  `FooterArea`, at the bottom, is the same.
+- Replacing the brush of a part of the loading bar crashed Explorer: Windows animates that brush in `Error` and `Paused`
+  (0x800F1000, a storyboard whose target is gone). Color the control and leave its parts alone.
+- XAML tells of new elements from inside its own layout. Adding or removing any there crashes too: wait (`ui::post`).
+  Give each element of ours a name nobody else has.
+- Windows puts its own size back on the marks, the menu and what holds it, after us. `Held` takes it back, a limited number of
+  times a second, or the two would go on for ever.
+- The search results are in another program, `SearchHost.exe`, which runs in an AppContainer: it can read our DLL only if
+  `ALL APPLICATION PACKAGES` may, and its pipe lives under `LOCAL\`. Its text box animates its own background and padding,
+  so `search.rs` hides those and draws ours.
 - XAML draws an SVG only with `RasterizePixelWidth` and `Height` set, and otherwise fails with nothing but “Other”. An SVG
   with its own width and height stays that small, so `symbols::fit` takes them away.
 - The programs an icon stands for are known by name only. The editor asks `pictures.rs` for them, never the tap.

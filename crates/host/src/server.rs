@@ -23,6 +23,7 @@ const ASSETS: &[(&str, &str, &str)] = assets![
     "index.html" "text/html",
     "app.css" "text/css",
     "app.js" "text/javascript",
+    "app-preview.js" "text/javascript",
     "catalog.js" "text/javascript",
     "code.js" "text/javascript",
     "codemirror.js" "text/javascript",
@@ -54,6 +55,8 @@ struct Hub {
     options: Options,
     bar: Link,
     start: Link,
+    /// The window with the results of a search, which only takes the style.
+    search: Link,
     pages: Mutex<Vec<Sender<String>>>,
     css: Mutex<String>,
     status: Mutex<Value>,
@@ -84,6 +87,7 @@ pub fn run(options: Options) -> Result<(), String> {
         options,
         bar: Link::new(Target::Taskbar),
         start: Link::new(Target::Start),
+        search: Link::new(Target::Search),
         pages: Mutex::default(),
         css: Mutex::new(css),
         status: Mutex::new(json!({ "t": "status", "ok": false, "message": "Mi collego alla barra" })),
@@ -94,7 +98,7 @@ pub fn run(options: Options) -> Result<(), String> {
     // Closing the terminal this was started from must not close Chisel.
     unsafe { _ = FreeConsole() };
 
-    for work in [Hub::keep_connected, Hub::keep_start_connected, Hub::watch_file, Hub::leave_when_unused, Hub::look_for_updates] {
+    for work in [Hub::keep_connected, Hub::keep_start_connected, Hub::keep_search_connected, Hub::watch_file, Hub::leave_when_unused, Hub::look_for_updates] {
         let hub = hub.clone();
         std::thread::spawn(move || work(&hub));
     }
@@ -171,6 +175,7 @@ impl Hub {
 
     fn send_both(&self, css: &str) -> bool {
         self.start.send_css(css);
+        self.search.send_css(css);
         self.bar.send_css(css)
     }
 
@@ -204,6 +209,16 @@ impl Hub {
             });
             if held.is_ok() {
                 self.broadcast(r#"{"start":true,"t":"tree","roots":[]}"#);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+
+    /// Only once the style has something for it.
+    fn keep_search_connected(&self) {
+        loop {
+            if Link::is_for(Target::Search, &self.css.lock().unwrap()) {
+                _ = self.search.hold(|| self.send_css(), |_| {});
             }
             std::thread::sleep(Duration::from_secs(2));
         }

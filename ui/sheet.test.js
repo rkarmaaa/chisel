@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { accents, bezier, filterPart, force, forced, indentOf, lineOf, locate, pieces, reindent, resolve, set, setIndent, timing, useTiming, values, withBorder, withFilter, words } from './sheet.js';
+import { dropEmpty, accents, bezier, filterPart, force, forced, indentOf, lineOf, locate, pieces, reindent, resolve, set, setIndent, timing, useTiming, values, withBorder, withFilter, words } from './sheet.js';
 
 test('adds a rule, then a second declaration, then removes both', () => {
   let t = set('', '#A>B', 'width', '3px');
@@ -133,4 +133,9 @@ test('curves of one\'s own', () => {
   assert.equal(timing(`scale 200ms ${own}, opacity 1s`), 'transition');
   assert.equal(useTiming(`scale 200ms ${own}`, '--t', { '--t': '1s' }), `scale var(--t) ${own}`);
   assert.equal(useTiming(`scale 200ms ${own}`, '--c', { '--c': 'linear' }), 'scale 200ms var(--c)');
+});
+
+test('an empty rule goes away, one with a comment stays', () => {
+  assert.equal(dropEmpty('A { b: c; }\n\nB {\n}\n\nC { d: e; }\n', 'B'), 'A { b: c; }\n\nC { d: e; }\n');
+  for (const css of ['B { /* mine */ }', 'B { c: d }', 'A { }', 'B {']) assert.equal(dropEmpty(css, 'B'), css);
 });

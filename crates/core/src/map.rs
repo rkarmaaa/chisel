@@ -210,6 +210,8 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
                     set(&name, text(value))
                 }
                 "margin" | "padding" => set(&capital(&d.name), text(sides(v)?)),
+                // Followed by the tap, which draws the marks of the other windows.
+                "count" => _ = count(v).ok_or_else(|| format!("“{v}”: scrivi windows, oppure windows 8 per averne al massimo 8"))?,
                 "gap" => set("Spacing", text(num(length(v)?))),
                 "grid-template-columns" => {
                     let n = columns(v).ok_or_else(|| format!("“{v}”: scrivi quante colonne, come repeat(4, 1fr)"))?;
@@ -291,8 +293,8 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
 }
 
 /// Windows animates the color of the dots under running apps, which covers ours. A stroke that
-/// fills the dot looks the same and stays.
-pub fn hold_indicator(props: &mut Vec<Prop>) {
+/// fills the dot looks the same and stays. `sides` are its width and height where the style doesn't say.
+pub fn hold_indicator(props: &mut Vec<Prop>, sides: (f32, f32)) {
     if let Some(fill) = props.iter().find(|p| p.name == "Fill").cloned()
         && !props.iter().any(|p| p.name.starts_with("Stroke"))
     {
@@ -301,7 +303,7 @@ pub fn hold_indicator(props: &mut Vec<Prop>) {
             p.and_then(|p| if let Value::Text { text, .. } = &p.value { text.parse::<f32>().ok() } else { None }).unwrap_or(default)
         };
         // Half the shorter side covers all of it; much more would draw outside.
-        let thickness = size("Height", 3.0).min(size("Width", 6.0)) * 0.55;
+        let thickness = size("Height", sides.1).min(size("Width", sides.0)) * 0.55;
         let thickness = Value::Text { ty: None, text: thickness.to_string() };
         props.push(Prop { name: "Stroke".into(), ..fill.clone() });
         props.push(Prop { name: "StrokeThickness".into(), value: thickness, line: fill.line });
@@ -451,6 +453,37 @@ pub fn columns(v: &str) -> Option<usize> {
         None => v.split_whitespace().all(|w| w == "1fr").then(|| v.split_whitespace().count())?,
     };
     (n > 0).then_some(n)
+}
+
+/// How tall the Start menu is with these values of the style: `content` is what it holds, `usual` what Windows would
+/// choose and `room` what there is on the screen. Never so small that nobody could use it.
+pub fn menu_height(content: f32, usual: f32, room: f32, height: Option<&str>, min: Option<&str>, max: Option<&str>) -> f32 {
+    let px = |v: Option<&str>| v.and_then(|v| length(v).ok());
+    let wanted = match height {
+        Some("fit-content" | "max-content" | "min-content") => content,
+        v => px(v).unwrap_or(usual),
+    };
+    wanted.min(px(max).unwrap_or(f32::INFINITY)).max(px(min).unwrap_or(0.0)).max(200.0).min(room)
+}
+
+/// How many marks an open app gets at most: one, or with `windows` one for each of its windows.
+pub fn count(v: &str) -> Option<usize> {
+    let mut words = v.split_whitespace();
+    let most = match (words.next()?, words.next()) {
+        ("1" | "none", None) => 1,
+        ("windows", None) => 5,
+        ("windows", Some(n)) => n.parse().ok()?,
+        _ => return None,
+    };
+    (words.next().is_none() && (1..=12).contains(&most)).then_some(most)
+}
+
+/// The number of windows in the name Windows gives to a button: “Chrome - 2 finestre in esecuzione”.
+pub fn windows_in(title: &str) -> usize {
+    // The name of the app can have numbers of its own, the count comes last.
+    let Some((_, last)) = title.rsplit_once(" - ") else { return 1 };
+    let digits: String = last.chars().skip_while(|c| !c.is_ascii_digit()).take_while(char::is_ascii_digit).collect();
+    digits.parse().unwrap_or(1)
 }
 
 /// The sides of a `margin` or `padding` in pixels: top, right, bottom, left.
@@ -676,10 +709,31 @@ mod tests {
     #[test]
     fn indicators_hold_their_color() {
         let (mut p, _) = one("width: 20px; height: 5px; background: red", "Rectangle");
-        hold_indicator(&mut p);
+        hold_indicator(&mut p, (6.0, 3.0));
         let names: Vec<_> = p.iter().map(|p| &*p.name).collect();
         assert_eq!(names, ["Width", "Height", "Fill", "Stroke", "StrokeThickness"]);
         assert_eq!(p[4].value, Value::Text { ty: None, text: "2.75".into() });
+    }
+
+    #[test]
+    fn one_mark_for_each_window() {
+        assert_eq!(["1", "none", "windows", "windows 8", "windows 0", "windows 99", "2", "windows 3 4"].map(count), [Some(1), Some(1), Some(5), Some(8), None, None, None, None]);
+        let names = ["Chrome - 2 finestre in esecuzione", "Foo 7 - bar - 12 running windows", "Studio 2026 bloccato", "Edge - 3 个运行窗口", "A - in esecuzione"];
+        assert_eq!(names.map(windows_in), [2, 12, 1, 3, 1]);
+    }
+
+    #[test]
+    fn a_menu_as_tall_as_what_it_holds() {
+        let fit = |height, min, max| menu_height(700.0, 866.0, 1300.0, height, min, max);
+        assert_eq!(fit(Some("fit-content"), None, None), 700.0);
+        assert_eq!(fit(Some("fit-content"), Some("800px"), None), 800.0);
+        assert_eq!(fit(Some("fit-content"), None, Some("500px")), 500.0);
+        // As in CSS, the least wins over the most.
+        assert_eq!(fit(Some("fit-content"), Some("600px"), Some("500px")), 600.0);
+        assert_eq!(fit(None, None, Some("500px")), 500.0);
+        assert_eq!(fit(Some("4000px"), None, Some("none")), 1300.0);
+        assert_eq!(fit(Some("auto"), None, None), 866.0);
+        assert_eq!(fit(Some("10px"), None, None), 200.0);
     }
 
     #[test]
