@@ -13,7 +13,7 @@ jobs:
   installer:
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Test
         run: |
           cargo test --quiet
@@ -29,7 +29,7 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$version" installer\chisel.iss
           if ($LASTEXITCODE) { exit 1 }
           Get-FileHash target\installer\*.exe | Format-List
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: installer
           path: target/installer/*.exe
