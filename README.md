@@ -60,7 +60,9 @@ It is off to begin with, and light: the graphics card moves the picture and noth
 it is on, Windows doesn't animate windows when you maximize or close them. Programs that run as administrator keep Windows'
 own animation, and so does everything if you have turned off animations in Windows.
 
-The full screen transition takes from 80 to 800 ms. It works in the same way, and costs as little.
+The full screen transition takes from 80 to 800 ms. It starts with the button of a window, a double click
+on its title or the keyboard, and the graphics card does the work here too. While it is on, Chisel looks ten times a second whether
+the pointer is over the title of the window in front, which a processor hardly notices, and not at all in a full screen game.
 
 ### Everyday use
 
