@@ -155,16 +155,17 @@ pub fn connect(target: Target) -> Result<Pipe, ConnectError> {
         Some(folder) => (format!("LOCAL\\{name}"), folder + &name),
         None => (name.clone(), name),
     };
-    match Pipe::connect(&name) {
-        Ok(p) => return Ok(p),
+    let there = match Pipe::connect(&name) {
+        Ok(p) => Some(p),
         Err(e) if e.raw_os_error() == Some(231) => {
             return Err(ConnectError { message: say!("Another Chisel is already using {}", "Un altro Chisel usa già {}"; target.name()), busy: true });
         }
-        Err(_) => {}
-    }
+        Err(_) => None,
+    };
     if own_name != name {
         let_containers_read(&dll);
     }
+    // Also where the tap is already: Windows tells only the newest connection of what changes (`listen` in the tap).
     // A separate process does the loading, so this one never has to load XAML itself.
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let out = std::process::Command::new(exe)
@@ -174,6 +175,10 @@ pub fn connect(target: Target) -> Result<Pipe, ConnectError> {
         .arg(&own_name)
         .output()
         .map_err(|e| e.to_string())?;
+    if let Some(pipe) = there {
+        // At worst it hears of less.
+        return Ok(pipe);
+    }
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("chisel: ").to_string().into());
     }

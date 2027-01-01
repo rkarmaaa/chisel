@@ -20,8 +20,11 @@ mod ui;
 use bindings::*;
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Mutex, Once};
-use windows_core::{BSTR, GUID, HRESULT, IUnknown, Interface, Ref, implement};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::channel;
+use std::sync::Mutex;
+use std::time::Duration;
+use windows_core::{GUID, HRESULT, IUnknown, Interface, Ref, implement};
 
 /// Must match `TAP_CLSID` in the host.
 const TAP_CLSID: GUID = GUID::from_u128(0x8f3b1c52_6d0e_4b7a_9a41_c415e1c4150e);
@@ -82,30 +85,44 @@ impl IObjectWithSite_Impl for Site_Impl {
     }
 }
 
+/// Hears of all the elements, those that are there and those to come.
+///
+/// Every Chisel that starts makes a connection, also where this module is already. Windows tells only the newest one of
+/// what changes: after another version has been here, the old one wouldn't hear even of the pictures it adds itself, and
+/// they would stay empty. The older connections are left alone: ending one breaks the newest too.
+fn listen(diag: IXamlDiagnostics, service: IVisualTreeService3) -> HRESULT {
+    let (done, wait) = channel::<()>();
+    let new = Shared((diag.clone(), service.clone()));
+    ui::post(move |s| {
+        let (diag, service) = new.get();
+        s.begin_again(diag, &service);
+        drop(done);
+    });
+    _ = wait.recv_timeout(Duration::from_secs(5));
+    let new: IVisualTreeServiceCallback2 = engine::Watcher::new(diag, service.clone()).into();
+    let advised = unsafe { service.AdviseVisualTreeChange(&new) };
+    ui::post(engine::State::prune);
+    advised
+}
+
 fn start(site: IUnknown) -> HRESULT {
-    static ONCE: Once = Once::new();
+    static RUNS: AtomicBool = AtomicBool::new(false);
     let (Ok(diag), Ok(service)) = (site.cast::<IXamlDiagnostics>(), site.cast::<IVisualTreeService3>()) else {
         return E_FAIL;
     };
-    ONCE.call_once(|| {
+    let first = !RUNS.swap(true, Ordering::AcqRel);
+    if first {
         ui::pin_module();
-        let mut init = BSTR::new();
-        if let Ok(data) = unsafe { diag.GetInitializationData() } {
-            init = data;
-        }
-        let name = String::from_utf16_lossy(&init);
-        let send = Shared((diag, service));
-        // Advising from the thread that called SetSite deadlocks, because the initial tree
-        // is delivered on that same thread.
-        _ = std::thread::Builder::new().name("chisel".into()).spawn(move || {
-            let (diag, service) = send.get();
-            _ = catch_unwind(AssertUnwindSafe(|| {
-                unsafe { _ = CoInitializeEx(std::ptr::null_mut(), 0) };
-                let watcher: IVisualTreeServiceCallback2 = engine::Watcher::new(diag, service.clone()).into();
-                let hr = unsafe { service.AdviseVisualTreeChange(&watcher) };
-                server::run(&name, hr);
-            }));
-        });
+    }
+    let name = unsafe { diag.GetInitializationData() }.map(|n| String::from_utf16_lossy(&n)).unwrap_or_default();
+    let send = Shared((diag, service));
+    // Advising from the thread that called SetSite deadlocks, because the initial tree
+    // is delivered on that same thread.
+    _ = std::thread::Builder::new().name("chisel".into()).spawn(move || {
+        let (diag, service) = send.get();
+        unsafe { _ = CoInitializeEx(std::ptr::null_mut(), 0) };
+        let hr = catch_unwind(AssertUnwindSafe(|| listen(diag, service))).unwrap_or(E_FAIL);
+        _ = catch_unwind(AssertUnwindSafe(|| if first { server::run(&name, hr) } else { server::say_again() }));
     });
     S_OK
 }

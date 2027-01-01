@@ -1543,6 +1543,34 @@ impl State {
         self.drop_plates();
     }
 
+    /// Forgets every element: a new connection is about to tell of all of them.
+    pub fn begin_again(&mut self, diag: IXamlDiagnostics, service: &IVisualTreeService3) {
+        self.reset();
+        self.drain();
+        for (panel, e) in std::mem::take(&mut self.leaving) {
+            remove_from(&panel, &e);
+        }
+        // The names of our elements go on from where they were: two can't share one.
+        *self = Self { named: self.named, ..Self::new(diag, service) };
+        QUEUE.with(|q| q.borrow_mut().clear());
+    }
+
+    /// Forgets what a new connection told of but is gone: it goes by a list from just before the style was taken off.
+    pub fn prune(&mut self) {
+        let gone = |h: &Handle| {
+            let panel = self.element::<Panel>(self.nodes.get(h)?.parent)?;
+            let e = self.element::<UIElement>(*h)?;
+            let there = panel.Children().ok()?.IndexOf(&e, &mut 0).ok()?;
+            (!there).then_some(*h)
+        };
+        for h in self.nodes.keys().filter_map(gone).collect::<Vec<_>>() {
+            if let Some(parent) = self.nodes.get(&h).map(|n| n.parent).and_then(|p| self.nodes.get_mut(&p)) {
+                parent.children.retain(|c| *c != h);
+            }
+            self.forget(h);
+        }
+    }
+
     // ---- States -----------------------------------------------------------------------
 
     /// Follows the visual states of the controls these elements belong to.

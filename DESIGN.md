@@ -215,6 +215,8 @@ except looking for a new version of Chisel (`update.rs`), which the user can tur
 - XAML draws an SVG only with `RasterizePixelWidth` and `Height` set, and otherwise fails with nothing but “Other”. An SVG
   with its own width and height stays that small, so `symbols::fit` takes them away.
 - The programs an icon stands for are known by name only. The editor asks `pictures.rs` for them, never the tap.
+- Windows tells only the newest connection of what changes on the bar, so every Chisel that starts makes one, also where its
+  module is already loaded (`listen` in the tap). Try starts in turn with another version: that is how custom icons got lost.
 - No window of ours can lie over the Start menu, so the picker covers it with an element of its own (`Veil`), named
   `ChiselCover` so that nothing else counts it.
 - XAML's own opacity transition is ignored by the taskbar, so Chisel animates opacity itself (`fade_opacity`).

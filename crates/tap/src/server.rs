@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use windows_core::HRESULT;
 
+/// The last style and the last picture of the bin that came from the client.
+static LASTING: Mutex<Vec<Value>> = Mutex::new(vec![]);
 static CLIENT: Mutex<Option<Sender<String>>> = Mutex::new(None);
 
 /// Queues a message for the client. Never blocks, so the UI thread can call it.
@@ -42,13 +44,25 @@ pub fn run(name: &str, advised: HRESULT) {
             }
         });
         // The host is gone, so the taskbar goes back to how Windows drew it.
+        LASTING.lock().unwrap().clear();
         ui::post(State::reset);
         *CLIENT.lock().unwrap() = None;
         _ = writer.join();
     }
 }
 
+/// Does once more what has to hold for elements that are only known now.
+pub fn say_again() {
+    let all = std::mem::take(&mut *LASTING.lock().unwrap());
+    all.into_iter().for_each(handle);
+}
+
 fn handle(m: Value) {
+    if matches!(m["t"].as_str(), Some("css" | "bin")) {
+        let mut all = LASTING.lock().unwrap();
+        all.retain(|old| old["t"] != m["t"]);
+        all.push(m.clone());
+    }
     let sent = ui::post(move |s| s.command(&m));
     if !sent {
         emit(json!({ "t": "error", "message": chisel_core::say!("The taskbar isn't ready yet", "La barra non è ancora pronta") }));
