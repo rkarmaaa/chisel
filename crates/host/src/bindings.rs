@@ -1,6 +1,7 @@
 windows_core::link!("user32.dll" "system" fn AppendMenuW(hmenu : HMENU, uflags : UINT, uidnewitem : UINT_PTR, lpnewitem : windows_core::PCWSTR) -> windows_core::BOOL);
 windows_core::link!("kernel32.dll" "system" fn AttachConsole(dwprocessid : DWORD) -> windows_core::BOOL);
 windows_core::link!("bcrypt.dll" "system" fn BCryptHash(halgorithm : BCRYPT_ALG_HANDLE, pbsecret : PUCHAR, cbsecret : ULONG, pbinput : PUCHAR, cbinput : ULONG, pboutput : PUCHAR, cboutput : ULONG) -> windows_core::NTSTATUS);
+windows_core::link!("user32.dll" "system" fn CallNextHookEx(hhk : HHOOK, ncode : i32, wparam : WPARAM, lparam : LPARAM) -> LRESULT);
 windows_core::link!("kernel32.dll" "system" fn CloseHandle(hobject : HANDLE) -> windows_core::BOOL);
 windows_core::link!("ole32.dll" "system" fn CoCreateInstance(rclsid : *const IID, punkouter : *mut core::ffi::c_void, dwclscontext : DWORD, riid : *const IID, ppv : *mut LPVOID) -> windows_core::HRESULT);
 windows_core::link!("ole32.dll" "system" fn CoInitializeEx(pvreserved : LPVOID, dwcoinit : DWORD) -> windows_core::HRESULT);
@@ -27,12 +28,14 @@ windows_core::link!("user32.dll" "system" fn EnumWindows(lpenumfunc : WNDENUMPRO
 windows_core::link!("user32.dll" "system" fn FindWindowExW(hwndparent : HWND, hwndchildafter : HWND, lpszclass : windows_core::PCWSTR, lpszwindow : windows_core::PCWSTR) -> HWND);
 windows_core::link!("user32.dll" "system" fn FindWindowW(lpclassname : windows_core::PCWSTR, lpwindowname : windows_core::PCWSTR) -> HWND);
 windows_core::link!("kernel32.dll" "system" fn FreeConsole() -> windows_core::BOOL);
+windows_core::link!("user32.dll" "system" fn GetAncestor(hwnd : HWND, gaflags : UINT) -> HWND);
 windows_core::link!("user32.dll" "system" fn GetClassNameW(hwnd : HWND, lpclassname : windows_core::PWSTR, nmaxcount : i32) -> i32);
 windows_core::link!("user32.dll" "system" fn GetClientRect(hwnd : HWND, lprect : LPRECT) -> windows_core::BOOL);
 windows_core::link!("kernel32.dll" "system" fn GetCurrentThread() -> HANDLE);
 windows_core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> DWORD);
 windows_core::link!("user32.dll" "system" fn GetCursorPos(lppoint : LPPOINT) -> windows_core::BOOL);
 windows_core::link!("gdi32.dll" "system" fn GetDIBits(hdc : HDC, hbm : HBITMAP, start : UINT, clines : UINT, lpvbits : LPVOID, lpbmi : LPBITMAPINFO, usage : UINT) -> i32);
+windows_core::link!("user32.dll" "system" fn GetDoubleClickTime() -> UINT);
 windows_core::link!("user32.dll" "system" fn GetDpiForSystem() -> UINT);
 windows_core::link!("user32.dll" "system" fn GetDpiForWindow(hwnd : HWND) -> UINT);
 windows_core::link!("version.dll" "system" fn GetFileVersionInfoSizeW(lptstrfilename : windows_core::PCWSTR, lpdwhandle : LPDWORD) -> DWORD);
@@ -45,6 +48,7 @@ windows_core::link!("kernel32.dll" "system" fn GetModuleHandleW(lpmodulename : w
 windows_core::link!("user32.dll" "system" fn GetMonitorInfoW(hmonitor : HMONITOR, lpmi : LPMONITORINFO) -> windows_core::BOOL);
 windows_core::link!("gdi32.dll" "system" fn GetObjectW(h : HANDLE, c : i32, pv : LPVOID) -> i32);
 windows_core::link!("kernel32.dll" "system" fn GetProcAddress(hmodule : HMODULE, lpprocname : windows_core::PCSTR) -> FARPROC);
+windows_core::link!("user32.dll" "system" fn GetShellWindow() -> HWND);
 windows_core::link!("user32.dll" "system" fn GetSystemMetrics(nindex : i32) -> i32);
 windows_core::link!("user32.dll" "system" fn GetSystemMetricsForDpi(nindex : i32, dpi : UINT) -> i32);
 windows_core::link!("kernel32.dll" "system" fn GetTickCount() -> DWORD);
@@ -76,6 +80,7 @@ windows_core::link!("user32.dll" "system" fn MonitorFromRect(lprc : LPCRECT, dwf
 windows_core::link!("user32.dll" "system" fn MonitorFromWindow(hwnd : HWND, dwflags : DWORD) -> HMONITOR);
 windows_core::link!("kernel32.dll" "system" fn OpenProcess(dwdesiredaccess : DWORD, binherithandle : windows_core::BOOL, dwprocessid : DWORD) -> HANDLE);
 windows_core::link!("advapi32.dll" "system" fn OpenProcessToken(processhandle : HANDLE, desiredaccess : DWORD, tokenhandle : PHANDLE) -> windows_core::BOOL);
+windows_core::link!("user32.dll" "system" fn PeekMessageW(lpmsg : LPMSG, hwnd : HWND, wmsgfiltermin : UINT, wmsgfiltermax : UINT, wremovemsg : UINT) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn PostMessageW(hwnd : HWND, msg : UINT, wparam : WPARAM, lparam : LPARAM) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn PostQuitMessage(nexitcode : i32));
 windows_core::link!("user32.dll" "system" fn PostThreadMessageW(idthread : DWORD, msg : UINT, wparam : WPARAM, lparam : LPARAM) -> windows_core::BOOL);
@@ -97,6 +102,7 @@ windows_core::link!("shell32.dll" "system" fn SHEmptyRecycleBinW(hwnd : HWND, ps
 windows_core::link!("shell32.dll" "system" fn SHParseDisplayName(pszname : windows_core::PCWSTR, pbc : *mut core::ffi::c_void, ppidl : *mut LPITEMIDLIST, sfgaoin : SFGAOF, psfgaoout : *mut SFGAOF) -> windows_core::HRESULT);
 windows_core::link!("shell32.dll" "system" fn SHQueryRecycleBinW(pszrootpath : windows_core::PCWSTR, pshqueryrbinfo : LPSHQUERYRBINFO) -> windows_core::HRESULT);
 windows_core::link!("user32.dll" "system" fn SendMessageTimeoutW(hwnd : HWND, msg : UINT, wparam : WPARAM, lparam : LPARAM, fuflags : UINT, utimeout : UINT, lpdwresult : PDWORD_PTR) -> LRESULT);
+windows_core::link!("user32.dll" "system" fn SetCoalescableTimer(hwnd : HWND, nidevent : UINT_PTR, uelapse : UINT, lptimerfunc : TIMERPROC, utolerancedelay : ULONG) -> UINT_PTR);
 windows_core::link!("kernel32.dll" "system" fn SetEvent(hevent : HANDLE) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn SetForegroundWindow(hwnd : HWND) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn SetProcessDpiAwarenessContext(value : DPI_AWARENESS_CONTEXT) -> windows_core::BOOL);
@@ -104,6 +110,7 @@ windows_core::link!("kernel32.dll" "system" fn SetThreadPriority(hthread : HANDL
 windows_core::link!("user32.dll" "system" fn SetTimer(hwnd : HWND, nidevent : UINT_PTR, uelapse : UINT, lptimerfunc : TIMERPROC) -> UINT_PTR);
 windows_core::link!("user32.dll" "system" fn SetWinEventHook(eventmin : DWORD, eventmax : DWORD, hmodwineventproc : HMODULE, pfnwineventproc : WINEVENTPROC, idprocess : DWORD, idthread : DWORD, dwflags : DWORD) -> HWINEVENTHOOK);
 windows_core::link!("user32.dll" "system" fn SetWindowPos(hwnd : HWND, hwndinsertafter : HWND, x : i32, y : i32, cx : i32, cy : i32, uflags : UINT) -> windows_core::BOOL);
+windows_core::link!("user32.dll" "system" fn SetWindowsHookExW(idhook : i32, lpfn : HOOKPROC, hmod : HINSTANCE, dwthreadid : DWORD) -> HHOOK);
 windows_core::link!("shell32.dll" "system" fn ShellExecuteW(hwnd : HWND, lpoperation : windows_core::PCWSTR, lpfile : windows_core::PCWSTR, lpparameters : windows_core::PCWSTR, lpdirectory : windows_core::PCWSTR, nshowcmd : INT) -> HINSTANCE);
 windows_core::link!("shell32.dll" "system" fn Shell_NotifyIconW(dwmessage : DWORD, lpdata : PNOTIFYICONDATAW) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn ShowWindow(hwnd : HWND, ncmdshow : i32) -> windows_core::BOOL);
@@ -111,6 +118,7 @@ windows_core::link!("user32.dll" "system" fn SystemParametersInfoW(uiaction : UI
 windows_core::link!("user32.dll" "system" fn TrackPopupMenu(hmenu : HMENU, uflags : UINT, x : i32, y : i32, nreserved : i32, hwnd : HWND, prcrect : *const RECT) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn TranslateMessage(lpmsg : *const MSG) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn UnhookWinEvent(hwineventhook : HWINEVENTHOOK) -> windows_core::BOOL);
+windows_core::link!("user32.dll" "system" fn UnhookWindowsHookEx(hhk : HHOOK) -> windows_core::BOOL);
 windows_core::link!("version.dll" "system" fn VerQueryValueW(pblock : LPCVOID, lpsubblock : windows_core::PCWSTR, lplpbuffer : *mut LPVOID, pulen : PUINT) -> windows_core::BOOL);
 windows_core::link!("kernel32.dll" "system" fn WaitForSingleObject(hhandle : HANDLE, dwmilliseconds : DWORD) -> DWORD);
 windows_core::link!("winhttp.dll" "system" fn WinHttpCloseHandle(hinternet : HINTERNET) -> windows_core::BOOL);
@@ -122,6 +130,7 @@ windows_core::link!("winhttp.dll" "system" fn WinHttpReadData(hrequest : HINTERN
 windows_core::link!("winhttp.dll" "system" fn WinHttpReceiveResponse(hrequest : HINTERNET, lpreserved : LPVOID) -> windows_core::BOOL);
 windows_core::link!("winhttp.dll" "system" fn WinHttpSendRequest(hrequest : HINTERNET, lpszheaders : windows_core::PCWSTR, dwheaderslength : DWORD, lpoptional : LPVOID, dwoptionallength : DWORD, dwtotallength : DWORD, dwcontext : DWORD_PTR) -> windows_core::BOOL);
 windows_core::link!("winhttp.dll" "system" fn WinHttpSetTimeouts(hinternet : HINTERNET, nresolvetimeout : i32, nconnecttimeout : i32, nsendtimeout : i32, nreceivetimeout : i32) -> windows_core::BOOL);
+windows_core::link!("user32.dll" "system" fn WindowFromPoint(point : POINT) -> HWND);
 pub type ATOM = u16;
 pub type BCRYPT_ALG_HANDLE = *mut core::ffi::c_void;
 pub const BCRYPT_SHA256_ALG_HANDLE: BCRYPT_ALG_HANDLE = 65 as _;
@@ -249,6 +258,7 @@ pub struct FILETIME {
     pub dwHighDateTime: DWORD,
 }
 pub type FLOAT = f32;
+pub const GA_ROOT: i32 = 2;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GUITHREADINFO {
@@ -290,6 +300,12 @@ pub struct HDC__ {
     pub unused: i32,
 }
 pub type HGDIOBJ = *mut core::ffi::c_void;
+pub type HHOOK = *mut HHOOK__;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct HHOOK__ {
+    pub unused: i32,
+}
 pub type HICON = *mut HICON__;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -323,6 +339,10 @@ pub type HMONITOR = *mut HMONITOR__;
 pub struct HMONITOR__ {
     pub unused: i32,
 }
+pub type HOOKPROC =
+    Option<unsafe extern "system" fn(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT>;
+pub const HTCAPTION: i32 = 2;
+pub const HTCLIENT: i32 = 1;
 pub type HTHUMBNAIL = *mut core::ffi::c_void;
 pub const HTMAXBUTTON: i32 = 9;
 pub type HWINEVENTHOOK = *mut HWINEVENTHOOK__;
@@ -2225,6 +2245,15 @@ impl Default for MSG {
         unsafe { core::mem::zeroed() }
     }
 }
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MSLLHOOKSTRUCT {
+    pub pt: POINT,
+    pub mouseData: DWORD,
+    pub flags: DWORD,
+    pub time: DWORD,
+    pub dwExtraInfo: ULONG_PTR,
+}
 pub const NIF_ICON: i32 = 2;
 pub const NIF_INFO: i32 = 16;
 pub const NIF_MESSAGE: i32 = 1;
@@ -2333,6 +2362,7 @@ pub type PGUITHREADINFO = *mut GUITHREADINFO;
 pub type PHANDLE = *mut *mut core::ffi::c_void;
 pub type PHKEY = *mut *mut HKEY__;
 pub type PICONINFO = *mut ICONINFO;
+pub const PM_NOREMOVE: i32 = 0;
 pub type PNOTIFYICONDATAW = *mut NOTIFYICONDATAW;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2429,8 +2459,10 @@ pub struct SIZE {
     pub cy: LONG,
 }
 pub const SMTO_ABORTIFHUNG: i32 = 2;
+pub const SM_CXDOUBLECLK: i32 = 36;
 pub const SM_CXPADDEDBORDER: i32 = 92;
 pub const SM_CXVIRTUALSCREEN: i32 = 78;
+pub const SM_CYDOUBLECLK: i32 = 37;
 pub const SM_CYSIZEFRAME: i32 = 33;
 pub const SM_CYVIRTUALSCREEN: i32 = 79;
 pub const SM_XVIRTUALSCREEN: i32 = 76;
@@ -2470,6 +2502,7 @@ pub type ULONG = u32;
 pub type ULONG_PTR = usize;
 pub type USHORT = u16;
 pub type WCHAR = u16;
+pub const WH_MOUSE_LL: i32 = 14;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct WINDOWPLACEMENT {
@@ -2495,7 +2528,12 @@ pub const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: i32 = 4;
 pub const WINHTTP_FLAG_SECURE: i32 = 8388608;
 pub const WINHTTP_QUERY_FLAG_NUMBER: i32 = 536870912;
 pub const WINHTTP_QUERY_STATUS_CODE: i32 = 19;
+pub const WM_LBUTTONDOWN: i32 = 513;
+pub const WM_LBUTTONUP: i32 = 514;
+pub const WM_MOUSEMOVE: i32 = 512;
 pub const WM_NCHITTEST: i32 = 132;
+pub const WM_NCLBUTTONDBLCLK: i32 = 163;
+pub const WM_QUIT: i32 = 18;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct WNDCLASSW {

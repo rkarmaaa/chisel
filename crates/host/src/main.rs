@@ -16,6 +16,7 @@ mod startup;
 mod tap;
 mod themes;
 mod tray;
+mod twice;
 mod update;
 mod window;
 mod zoom;

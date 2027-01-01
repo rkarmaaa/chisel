@@ -204,7 +204,10 @@ except looking for a new version of Chisel (`update.rs`), which the user can tur
   room for the second, so nobody else can set it meanwhile.
 - A picture of a window takes a frame or two to show on the glass, and Windows tells of a new size once the screen shows it:
   what a transition needs is made before. Once the mouse is down on the button, a live picture already stands in for the
-  window (`held` in `zoom.rs`). A copy of a 4K screen takes 60 to 110 ms, longer than a click.
+  window (`held` in `zoom.rs`). A copy of a 4K screen takes 60 to 110 ms, longer than a click. The second click on a title is held back for that
+  (`twice.rs`). Its mouse hook lives only while the pointer is over a title: it slows down every move of the mouse.
+- The animations of Windows stay off for the windows of the genie effect, the one in front too: turned off at the last
+  moment, the picture of a minimized window is black.
 - The drawing of the genie effect in the dashboard (`ui/genie.js`) follows the same curve as `genie.rs`: change them together.
 - Windows' animation of a window can't be stopped once it has begun (`DWMWA_TRANSITIONS_FORCEDISABLED` comes too late from
   the event). So it is off beforehand, and on again while the window is minimized and when Chisel leaves.

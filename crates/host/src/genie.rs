@@ -13,7 +13,7 @@ use chisel_core::say;
 use crate::bindings::*;
 use crate::away::{self, Away};
 use crate::glass::{Edge, Glass, between_edges, desk, functions, is_wanted, put, shift};
-use crate::{programs, update, zoom};
+use crate::{programs, update, twice, zoom};
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -198,17 +198,24 @@ fn run() {
         if is_on() {
             _ = EnumWindows(Some(each), 0);
         }
+        if zoom::is_on() {
+            twice::start();
+        }
         zoom::look_at(GetForegroundWindow());
         let mut m = MSG::default();
         while GetMessageW(&mut m, std::ptr::null_mut(), 0, 0).as_bool() {
-            if m.message == WM_TIMER {
+            if m.message == WM_TIMER && !zoom::woke(m.wParam) {
                 _ = KillTimer(std::ptr::null_mut(), m.wParam);
                 NEW.take().into_iter().for_each(see);
+            }
+            while twice::is_waiting() {
+                twice::turn();
             }
         }
         for hook in hooks {
             _ = UnhookWinEvent(hook);
         }
+        twice::stop();
         zoom::leave();
         GLASS.set(None);
     });
@@ -220,15 +227,24 @@ unsafe extern "system" fn each(window: HWND, _: LPARAM) -> BOOL {
     true.into()
 }
 
+/// No event of Windows has this number.
+const STIRRED: u32 = 0;
+
 /// What Windows says of its windows, for this effect and for the other. Hiding a window asks Windows for something, and
 /// while it answers it goes on telling: what it says then waits for the one before to be done.
 pub unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, window: HWND, object: i32, _: i32, _: u32, time: u32) {
-    if object != 0 && !matches!(event, zoom::EVENT_HELD | zoom::EVENT_LET_GO) {
-        return;
-    }
+    // Programs move many a window that nobody asked about, and those mustn't take the place of the one that counts. They
+    // are only a sign that something happens.
+    let event = match event {
+        zoom::EVENT_ORDERED => STIRRED,
+        zoom::EVENT_PLACED if object == 0 && !zoom::is_in_front(window) => STIRRED,
+        zoom::EVENT_HELD | zoom::EVENT_LET_GO => event,
+        _ if object != 0 => return,
+        _ => event,
+    };
     WAITING.with_borrow_mut(|w| {
         // Of the steps of a window on the move the last one is enough.
-        w.retain(|(e, ..)| *e != zoom::EVENT_PLACED || event != *e);
+        w.retain(|(e, ..)| event != *e || !matches!(event, zoom::EVENT_PLACED | STIRRED));
         w.push_back((event, window, time));
     });
     if BUSY.replace(true) {
@@ -237,6 +253,10 @@ pub unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, window: HWND, 
     while let Some((event, window, time)) = WAITING.with_borrow_mut(VecDeque::pop_front) {
         if event == zoom::EVENT_PLACED {
             zoom::placed(window, time);
+            continue;
+        }
+        if event == STIRRED {
+            zoom::stirred(time);
             continue;
         }
         if event == zoom::EVENT_HELD {
@@ -256,6 +276,10 @@ pub unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, window: HWND, 
         }
     }
     BUSY.set(false);
+    // The message that tells of a click can have got lost while Windows was asked for something.
+    if twice::is_waiting() {
+        unsafe { _ = PostThreadMessageW(GetCurrentThreadId(), 0, 0, 0) };
+    }
 }
 
 fn happened(event: u32, window: HWND, time: u32) {

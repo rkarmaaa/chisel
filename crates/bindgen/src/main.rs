@@ -164,7 +164,9 @@ const HOST: &[&str] = &[
     "MINMAXINFO", "WS_OVERLAPPEDWINDOW", "SW_MAXIMIZE", "SW_MINIMIZE", "SW_SHOWNORMAL", "SWP_FRAMECHANGED", "SWP_NOMOVE", "SWP_NOSIZE", "SWP_NOZORDER", "DWMWA_USE_IMMERSIVE_DARK_MODE",
     // Windows that fill the screen and back
     "IsZoomed", "GetGUIThreadInfo", "GUITHREADINFO", "IDCompositionRectangleClip", "GetDpiForWindow",
-    "SendMessageTimeoutW", "SMTO_ABORTIFHUNG", "WM_NCHITTEST", "HTMAXBUTTON", "SetThreadPriority", "GetCurrentThread", "THREAD_PRIORITY_HIGHEST",
+    "SendMessageTimeoutW", "SMTO_ABORTIFHUNG", "WM_NCHITTEST", "HTMAXBUTTON", "HTCLIENT", "HTCAPTION", "WM_NCLBUTTONDBLCLK", "GetShellWindow", "GetDoubleClickTime", "SM_CXDOUBLECLK", "SM_CYDOUBLECLK", "SetWindowsHookExW",
+    "UnhookWindowsHookEx", "CallNextHookEx", "WH_MOUSE_LL", "MSLLHOOKSTRUCT", "WM_LBUTTONDOWN", "WM_LBUTTONUP", "WM_MOUSEMOVE", "WM_QUIT", "PM_NOREMOVE",
+    "PeekMessageW", "PostMessageW", "PostThreadMessageW", "GetModuleHandleW", "SetCoalescableTimer", "GetWindowRect", "WindowFromPoint", "GetAncestor", "GA_ROOT", "SetThreadPriority", "GetCurrentThread", "THREAD_PRIORITY_HIGHEST",
     // The bin
     "PrivateExtractIconsW", "GetIconInfo", "ICONINFO", "DestroyIcon",
     "SHChangeNotifyRegister", "SHChangeNotifyEntry", "GetWindowRect", "SHChangeNotifyDeregister", "SHParseDisplayName", "SHEmptyRecycleBinW", "SHQueryRecycleBinW", "SHQUERYRBINFO", "MF_GRAYED",
