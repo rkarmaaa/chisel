@@ -1,0 +1,4 @@
+/* Lo stile della tua barra. Ogni modifica si vede subito.
+
+   Elementi:  TaskListButton  #BackgroundFill  TaskListButton[title*="Chrome"]
+   Effetti:   backdrop-filter: blur(20px)   grain: 0.08   border-radius: 12px */

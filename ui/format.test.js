@@ -30,6 +30,6 @@ test('formatting a theme leaves it the same theme', async () => {
     assert.ok(sameStyle(css, out), name);
     const plain = (t) => rules(t).map((r) => [r.selector, r.decls.map((d) => `${d.name}: ${d.value}`.toLowerCase())]);
     assert.deepEqual(plain(out), plain(css), name);
-    assert.ok(out.startsWith(`/* Tema Chisel: ${name} */`) && exportTheme(name, out) === out);
+    assert.ok(out.startsWith(`/* Chisel theme: ${name} */`) && exportTheme(name, out) === out);
   }
 });

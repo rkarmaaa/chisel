@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
@@ -7,157 +7,156 @@
 <title>Chisel</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/app.css">
-<script type="module" src="/app.js"></script>
+<script type="module" src="/app.js" blocking="render"></script>
 </head>
 <body>
 <header>
-  <img src="/icon.svg" alt="" width="24" height="24">
-  <h1>Chisel</h1>
-  <p id="status" role="status"></p>
-  <span class="space"></span>
-  <button id="undo" title="Annulla (Ctrl+Z)" aria-label="Annulla" disabled data-icon="undo"></button>
-  <button id="redo" title="Ripeti (Ctrl+Y)" aria-label="Ripeti" disabled data-icon="redo"></button>
-  <button id="upgrade" hidden data-icon="import"><span></span></button>
-  <button id="compare" title="Tieni premuto per vedere la barra originale" data-icon="eye">Originale</button>
-  <button popovertarget="themes" data-icon="palette">Temi</button>
-  <button id="code-toggle" aria-pressed="true" data-icon="code">CSS</button>
-  <button popovertarget="settings" data-icon="gear">Impostazioni</button>
+  <div class="brand">
+    <img src="/icon.svg" alt="" width="20" height="20">
+    <h1>Chisel</h1>
+    <p id="status" role="status"></p>
+  </div>
+  <div class="commands" role="toolbar" aria-label="Commands">
+    <button id="undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled data-icon="undo"></button>
+    <button id="redo" title="Redo (Ctrl+Y)" aria-label="Redo" disabled data-icon="redo"></button>
+    <button id="compare" title="Hold to see the original taskbar" aria-label="Original" data-icon="eye"><span>Original</span></button>
+    <button popovertarget="themes" title="Themes" aria-label="Themes" data-icon="palette"><span>Themes</span></button>
+    <button id="code-toggle" title="Show or hide the CSS" aria-label="CSS" aria-pressed="true" data-icon="code"><span>CSS</span></button>
+    <button id="settings-open" title="Settings" aria-label="Settings" data-icon="gear"><span>Settings</span></button>
+  </div>
+  <div class="end">
+    <button id="upgrade" hidden data-icon="import"><span></span></button>
+    <div id="window">
+      <button data-do="minimize" title="Minimize" aria-label="Minimize" data-icon="minimize"></button>
+      <button data-do="maximize" title="Maximize" aria-label="Maximize" data-icon="maximize"></button>
+      <button data-do="close" title="Close" aria-label="Close" data-icon="close"></button>
+    </div>
+  </div>
 </header>
 
 <main>
-  <nav id="side" aria-label="Elementi della barra">
-    <button id="pick" class="primary" aria-pressed="false" title="Ctrl+Shift+C" data-icon="target">Seleziona sulla barra</button>
-    <p id="pick-help" hidden>Per aprire un menu tieni premuto <kbd>Ctrl</kbd> mentre clicchi, per esempio su Start o sulla freccia delle icone nascoste. Poi lascia il tasto e scegli.</p>
+  <nav id="side" aria-label="Parts of the taskbar">
+    <button id="pick" class="primary" aria-pressed="false" title="Ctrl+Shift+C" data-icon="target">Pick on the taskbar</button>
+    <p id="pick-help" hidden>To open a menu hold <kbd>Ctrl</kbd> while you click, for example on Start or on the hidden icons arrow. Then let the key go and pick.</p>
     <button id="home-open" class="kind" data-icon="home"><span>Dashboard</span></button>
-    <button id="vars-open" class="kind" data-icon="braces"><span>Variabili globali</span><small></small></button>
+    <button id="vars-open" class="kind" data-icon="braces"><span>Global variables</span><small></small></button>
     <div id="kinds"></div>
     <details id="structure">
-      <summary>Struttura completa</summary>
-      <input id="filter" type="search" placeholder="Cerca nome o tipo" aria-label="Cerca un elemento">
+      <summary>Full structure</summary>
+      <input id="filter" type="search" placeholder="Search a name or type" aria-label="Search for an element">
       <ul id="unique"></ul>
     </details>
   </nav>
 
   <section id="home" class="page" aria-label="Dashboard" hidden>
     <div class="head">
-      <div><h2>Dashboard</h2><p>Parti da un tema e scegli che cosa vedere. Ogni modifica si vede subito e si annulla con Ctrl+Z.</p></div>
+      <div><h2>Dashboard</h2><p>Start from a theme and choose what to see. Every change shows at once and Ctrl+Z undoes it.</p></div>
     </div>
-    <div class="line"><h3>Temi</h3><div class="fields"><div id="home-themes" class="cards"></div><button popovertarget="themes" data-icon="palette">Salva, importa o esporta</button></div></div>
+    <div class="line"><h3>Themes</h3><div class="fields"><div id="home-themes" class="cards"></div><button popovertarget="themes" data-icon="palette">Save, import or export</button></div></div>
+    <h3 class="part">Features</h3>
+    <div id="features"></div>
+    <h3 class="part">Tweaks</h3>
     <div id="home-lines"></div>
-    <div class="line"><h3>Effetto Genio</h3><div class="fields" id="genie-fields">
-      <div>
-        <label class="field section"><input id="genie" type="checkbox"><i data-icon="genie"></i>Attivo quando riduci a icona</label>
-        <label id="genie-time">Durata <output id="genie-ms" for="genie-long">420 ms</output><input id="genie-long" type="range" min="100" max="1500" step="10" value="420"></label>
-        <p>La finestra scivola nel suo pulsante sulla barra. Finché è attivo, Windows non anima le finestre quando le ingrandisci o le chiudi.</p>
-      </div>
-      <button id="genie-drawing"><svg aria-hidden="true"></svg></button>
-    </div></div>
-    <div class="line"><h3>Nel dettaglio</h3><div id="home-links" class="fields"></div></div>
+    <div class="line"><h3>In detail</h3><div id="home-links" class="fields"></div></div>
   </section>
 
-  <section id="vars" class="page" aria-label="Variabili globali" hidden>
+  <section id="settings" class="page" aria-label="Settings" hidden>
+    <div class="head"><div><h2>Settings</h2></div></div>
+    <div id="setting-list"></div>
+  </section>
+
+  <section id="vars" class="page" aria-label="Global variables" hidden>
     <div class="head">
-      <div><h2>Variabili globali</h2><p>Un valore solo, usato in più punti: lo cambi qui e cambia ovunque.</p></div>
+      <div><h2>Global variables</h2><p>A single value, used in several places: change it here and it changes everywhere.</p></div>
     </div>
     <div id="var-list"></div>
-    <p id="var-help">Per usarne una clicca il nome di un campo, oppure scrivi <code>--</code> nel CSS.</p>
+    <p id="var-help">To use one click the name of a field, or type <code>--</code> in the CSS.</p>
   </section>
 
-  <section id="look" class="page" aria-label="Aspetto">
+  <section id="look" class="page" aria-label="Look">
     <div class="head">
       <div><h2 id="name"></h2><p id="count"></p></div>
-      <button id="find" data-icon="code" title="Va al valore del campo che hai cliccato, o al selettore">Trova nel CSS</button>
-      <button id="reset" data-icon="trash">Azzera</button>
+      <button id="find" data-icon="code" title="Goes to the value of the field you clicked, or to the selector">Find in the CSS</button>
+      <button id="reset" data-icon="trash">Reset</button>
     </div>
-    <p id="only" hidden><span></span><button id="all">Torna a tutti</button></p>
-    <div id="states" role="group" aria-label="Stato"></div>
+    <p id="only" hidden><span></span><button id="all">Back to all</button></p>
+    <div id="states" role="group" aria-label="State"></div>
     <details id="preview" open hidden>
-      <summary>Anteprima dal vivo <small>Il vero menu si aggiorna insieme. Clicca un punto per modificarlo.</small></summary>
-      <div class="bar"><span id="backdrops" role="group" aria-label="Sfondo dell'anteprima"></span><button id="real" aria-pressed="false" title="Mostra il menu grande come sullo schermo" data-icon="size">Dimensioni reali</button></div>
+      <summary>Live preview <small>The real menu changes along with it. Click a part to edit it.</small></summary>
+      <div class="bar"><span id="backdrops" role="group" aria-label="Background of the preview"></span><button id="real" aria-pressed="false" title="Shows the menu as big as on the screen" data-icon="size">Real size</button></div>
       <div id="scene"></div>
     </details>
     <details id="app-preview" open hidden>
-      <summary>Anteprima degli stati <small>Clicca uno stato, o un punto dell'app, per modificarlo.</small></summary>
+      <summary>Preview of the states <small>Click a state, or a part of the app, to edit it.</small></summary>
       <div id="app-states"></div>
     </details>
     <div id="controls"></div>
-    <section id="box" aria-label="Misure" hidden></section>
+    <section id="box" aria-label="Measures" hidden></section>
     <details id="single">
-      <summary>Una sola app</summary>
-      <p>Queste modifiche valgono solo per l'app scelta e vincono su quelle comuni.</p>
+      <summary>A single app</summary>
+      <p>These changes are for the chosen app only, and win over the common ones.</p>
       <div id="apps"></div>
     </details>
     <details id="raw">
-      <summary>Selettore e proprietà XAML</summary>
-      <label>Selettore <input id="selector" spellcheck="false" autocomplete="off"></label>
-      <input id="rawfilter" type="search" placeholder="Filtra le proprietà" aria-label="Filtra le proprietà">
+      <summary>Selector and XAML properties</summary>
+      <label>Selector <input id="selector" spellcheck="false" autocomplete="off"></label>
+      <input id="rawfilter" type="search" placeholder="Filter the properties" aria-label="Filter the properties">
       <dl id="props"></dl>
     </details>
   </section>
 
-  <section id="code" aria-label="Foglio di stile">
-    <div id="grip" role="separator" aria-orientation="vertical" aria-label="Larghezza del CSS" tabindex="0" title="Trascina per ridimensionare"></div>
-    <div id="chips" aria-label="Inserisci una variabile"></div>
+  <section id="code" aria-label="Style sheet">
+    <div id="grip" role="separator" aria-orientation="vertical" aria-label="Width of the CSS" tabindex="0" title="Drag to resize"></div>
+    <div id="chips" aria-label="Insert a variable"></div>
     <div id="css"></div>
-    <ul id="problems" aria-label="Problemi"></ul>
+    <ul id="problems" aria-label="Problems"></ul>
     <footer>
       <button id="file"></button>
       <span id="caret"></span>
-      <button id="format" title="Formatta il CSS con Prettier (Ctrl+S)">Formatta</button>
-      <button id="indent" title="Rientro"></button>
-      <span id="size" title="Dimensione del file"></span>
+      <button id="format" title="Tidy up the CSS with Prettier (Ctrl+S)">Tidy up</button>
+      <button id="indent" title="Indentation"></button>
+      <span id="size" title="Size of the file"></span>
     </footer>
   </section>
 </main>
 
 <div id="themes" popover>
-  <h2>Temi</h2>
+  <h2>Themes</h2>
   <div id="current">
     <p><b id="current-name"></b> <span id="current-state"></span></p>
     <span class="space"></span>
-    <button id="update" data-icon="save">Aggiorna</button>
-    <button id="save-new" data-icon="plus">Salva come nuovo</button>
+    <button id="update" data-icon="save">Update</button>
+    <button id="save-new" data-icon="plus">Save as new</button>
   </div>
   <form id="naming" hidden>
-    <input id="theme-name" aria-label="Nome del tema" autocomplete="off" spellcheck="false" maxlength="60">
-    <button class="primary">Salva</button>
-    <button type="button" id="naming-stop">Annulla</button>
+    <input id="theme-name" aria-label="Name of the theme" autocomplete="off" spellcheck="false" maxlength="60">
+    <button class="primary">Save</button>
+    <button type="button" id="naming-stop">Cancel</button>
   </form>
   <div id="leaving" hidden>
     <p></p>
-    <button id="leave-save" class="primary">Salva e cambia</button>
-    <button id="leave">Cambia senza salvare</button>
-    <button id="stay">Annulla</button>
+    <button id="leave-save" class="primary">Save and change</button>
+    <button id="leave">Change without saving</button>
+    <button id="stay">Cancel</button>
   </div>
-  <h3>I tuoi temi</h3>
+  <h3>Your themes</h3>
   <div id="own" class="cards"></div>
-  <h3>Inclusi</h3>
+  <h3>Included</h3>
   <div id="included" class="cards"></div>
   <div class="actions">
-    <button id="import" data-icon="import">Importa un tema</button>
+    <button id="import" data-icon="import">Import a theme</button>
     <input id="theme-file" type="file" accept=".css" hidden>
-    <button id="export" data-icon="export">Esporta lo stile attuale</button>
+    <button id="export" data-icon="export">Export the current style</button>
   </div>
   <div id="theme-actions" popover></div>
 </div>
 
-<div id="settings" popover>
-  <h2>Impostazioni</h2>
-  <label class="switch"><span><b>Avvia con Windows</b><small>Applica il tuo stile all'accensione del PC, senza finestre.</small></span><input id="autostart" type="checkbox" role="switch"></label>
-  <label class="switch"><span><b>Formatta il CSS da solo</b><small>Prettier lo riordina quando premi Ctrl+S o esci dal codice.</small></span><input id="autoformat" type="checkbox" role="switch"></label>
-  <label class="switch"><span><b>Grafico delle misure</b><small>Dimensioni, margine, bordo e padding di ciò che modifichi.</small></span><input id="box-on" type="checkbox" role="switch"></label>
-  <label class="switch"><span><b>Aggiornamenti automatici</b><small>Una volta al giorno cerca una nuova versione su GitHub. Si installa da sola quando l'editor è chiuso.</small></span><input id="auto-update" type="checkbox" role="switch"></label>
-  <div id="version"><span role="status"></span><button id="check-update" data-icon="refresh"><span>Verifica aggiornamenti</span></button></div>
-  <p>Puoi chiudere questa scheda quando hai finito: lo stile resta attivo e l'editor si spegne da solo.</p>
-  <a href="https://github.com/rkarmaaa/chisel" target="_blank" rel="noopener" data-icon="link">Chisel su GitHub</a>
-  <button id="quit" data-icon="power">Chiudi Chisel e ripristina la barra</button>
-</div>
-
 <div id="var-menu" popover>
-  <div id="var-items" role="menu" aria-label="Azioni del campo"></div>
-  <div id="var-sub" popover="manual" role="menu" aria-label="Variabili"></div>
+  <div id="var-items" role="menu" aria-label="Actions of the field"></div>
+  <div id="var-sub" popover="manual" role="menu" aria-label="Variables"></div>
 </div>
-<div id="unit-menu" popover role="listbox" aria-label="Unità"></div>
+<div id="skip-menu" popover role="menu" aria-label="Open apps"></div>
+<div id="unit-menu" popover role="listbox" aria-label="Units"></div>
 
 <p id="toast" role="status" hidden></p>
 <datalist id="fonts"><option>Segoe UI Variable</option><option>Segoe UI</option><option>Bahnschrift</option><option>Cascadia Code</option><option>Consolas</option><option>Georgia</option><option>Sitka Text</option><option>Trebuchet MS</option></datalist>

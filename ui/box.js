@@ -1,11 +1,13 @@
 // The measures of what is being styled, drawn as in a browser's inspector: margin, border, padding and what is
 // left inside. Those that can change are typed in place.
+import { numeral, say } from './language.js';
 import { icon } from './icons.js';
 import { words } from './sheet.js';
+import { stepped } from './slider.js';
 
-const SIDES = ['sopra', 'destra', 'sotto', 'sinistra'];
-const LAYERS = [['margin', 'margine'], ['border-width', 'bordo'], ['padding', 'padding']];
-const short = (n) => String(+(+n).toFixed(1)).replace('.', ',');
+const SIDES = [say('top'), say('right'), say('bottom'), say('left')];
+const LAYERS = [['margin', say('margin')], ['border-width', say('border')], ['padding', 'padding']];
+const short = (n) => numeral(+(+n).toFixed(1));
 
 /** `4px 2px` → four values, clockwise from the top. */
 export function four(value) {
@@ -28,14 +30,14 @@ export function measures(box, { el, write, selectAll, onHide }) {
   const size = el('b');
   const line = el('span', { className: 'brief' });
   const toggle = el('button', { onclick: () => fold(!small) });
-  const hide = el('button', { title: 'Nascondi il grafico', ariaLabel: 'Nascondi il grafico', onclick: onHide }, icon('close'));
+  const hide = el('button', { title: say('Hide the chart'), ariaLabel: say('Hide the chart'), onclick: onHide }, icon('close'));
   const inputs = {};
   const layers = {};
 
   let inside = el('div', { className: 'content' }, size);
   for (const [name, label] of LAYERS.toReversed()) {
     inputs[name] = SIDES.map((side, i) => {
-      const input = el('input', { className: `s${i}`, inputMode: 'decimal', ariaLabel: `${label} ${side}, pixel`, autocomplete: 'off', spellcheck: false });
+      const input = el('input', { className: `s${i}`, inputMode: 'decimal', ariaLabel: `${label} ${side}, ${say('pixels')}`, autocomplete: 'off', spellcheck: false });
       const put = (n) => {
         const { css, whole } = now.layers[name];
         const least = name === 'margin' ? -Infinity : 0;
@@ -51,7 +53,7 @@ export function measures(box, { el, write, selectAll, onHide }) {
         const way = { ArrowUp: 1, ArrowDown: -1 }[e.key];
         if (!way) return;
         e.preventDefault();
-        const next = (read() || 0) + way * (e.shiftKey ? 10 : e.altKey ? 0.1 : 1);
+        const next = stepped(read() || 0, e.altKey ? 0.1 : 1, e.shiftKey ? way * 10 : way);
         input.value = short(name === 'margin' ? next : Math.max(0, next));
         put(read());
       };
@@ -60,14 +62,14 @@ export function measures(box, { el, write, selectAll, onHide }) {
     });
     inside = layers[name] = el('div', { className: `layer ${name}` }, el('span', { textContent: label }), ...inputs[name], inside);
   }
-  box.replaceChildren(el('h3', { textContent: 'Misure' }), el('div', { className: 'drawing' }, inside, line), el('div', { className: 'tools' }, toggle, hide));
+  box.replaceChildren(el('h3', { textContent: say('Measures') }), el('div', { className: 'drawing' }, inside, line), el('div', { className: 'tools' }, toggle, hide));
 
   function fold(on) {
     small = on;
     localStorage.box = on ? 'small' : 'open';
     box.classList.toggle('small', on);
     toggle.replaceChildren(icon(on ? 'caret' : 'chevron'));
-    toggle.title = toggle.ariaLabel = on ? 'Ingrandisci il grafico' : 'Rimpicciolisci il grafico';
+    toggle.title = toggle.ariaLabel = on ? say('Expand the chart') : say('Shrink the chart');
     toggle.ariaExpanded = String(!on);
   }
   fold(small);
@@ -78,7 +80,7 @@ export function measures(box, { el, write, selectAll, onHide }) {
     const around = (i) => ['border-width', 'padding'].reduce((sum, l) => sum + (m.layers[l]?.px[i] ?? 0), 0);
     const content = [m.size[0] - around(1) - around(3), m.size[1] - around(0) - around(2)].map((n) => Math.max(0, n));
     size.textContent = content.map(short).join(' × ');
-    size.title = 'Spazio per il contenuto, in pixel';
+    size.title = say('Room for the content, in pixels');
     for (const [name] of LAYERS) {
       const l = m.layers[name];
       layers[name].classList.toggle('none', !l);

@@ -1,4 +1,6 @@
 // The CSS panel: CodeMirror, taught the elements and properties Chisel knows.
+import { say } from './language.js';
+import { searchPanel } from './search-panel.js';
 import { SYMBOLS } from './symbols.js';
 import {
   acceptCompletion, autocompletion, bracketMatching, closeBrackets, closeBracketsKeymap, Compartment, completionKeymap, completionStatus, css,
@@ -146,10 +148,9 @@ function tab(view) {
   return true;
 }
 
+// What CodeMirror tells screen readers by itself.
 const PHRASES = {
-  Find: 'Cerca', Replace: 'Sostituisci', next: 'successivo', previous: 'precedente', all: 'tutti', 'match case': 'maiuscole', regexp: 'regexp',
-  'by word': 'parola intera', replace: 'sostituisci', 'replace all': 'sostituisci tutti', close: 'chiudi', 'current match': 'risultato attuale',
-  'on line': 'alla riga', Completions: 'Suggerimenti',
+  'current match': say('current match'), 'on line': say('on line'), 'replaced match on line $': say('replaced match on line $'), 'replaced $ matches': say('replaced $ matches'), Completions: say('Completions'),
 };
 
 export function codeEditor(parent, { know, onType, onMove, onSave, onLeave }) {
@@ -160,7 +161,7 @@ export function codeEditor(parent, { know, onType, onMove, onSave, onLeave }) {
     parent,
     extensions: [
       lineNumbers(), highlightActiveLineGutter(), highlightActiveLine(), drawSelection(), bracketMatching(), closeBrackets(), indentOnInput(),
-      highlightSelectionMatches(), search({ top: true }), css(), syntaxHighlighting(highlight), skipSemicolon,
+      highlightSelectionMatches(), search({ top: true, createPanel: searchPanel }), css(), syntaxHighlighting(highlight), skipSemicolon,
       autocompletion({
         override: [suggestions(know)], icons: false, activateOnCompletion: () => false,
         addToOptions: [{ render: (o) => (o.swatch && know.swatch(o.swatch)) || document.createElement('i'), position: 20 }],
@@ -202,7 +203,8 @@ export function codeEditor(parent, { know, onType, onMove, onSave, onLeave }) {
       if (focused) view.focus();
       view.requestMeasure({ read() {}, write: () => (view.scrollDOM.scrollTop = top) });
     },
-    focused: () => view.hasFocus,
+    /** Looking for something in the code is being in it. */
+    focused: () => view.dom.contains(document.activeElement),
     selection: () => view.state.selection.main,
     insert(value) {
       view.dispatch(view.state.replaceSelection(value), { userEvent: 'input' });

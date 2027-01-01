@@ -34,11 +34,11 @@ test('imported themes say so, and names stay unique', () => {
   assert.equal(exportTheme('Neve', css), exportTheme('Neve', 'A {\n  width: 1px;\n}'));
   assert.ok(sameStyle(css, 'A { width: 1px; }') && !sameStyle(css, 'A { width: 2px; }'));
   assert.equal(freeName('vetro', ['Vetro', 'Vetro 2']), 'vetro 3');
-  assert.equal(freeName(' ', []), 'Il mio tema');
+  assert.equal(freeName(' ', []), 'My theme');
 });
 
 test('built-in themes use every variable they declare and declare every one they use', () => {
-  for (const { name, css } of THEMES) {
+  for (const { name, css } of THEMES.flatMap((t) => [t, t.also])) {
     const used = new Set([...css.matchAll(/var\((--[\w-]+)\)/g)].map((m) => m[1]));
     const made = new Set([...css.matchAll(/^  (--[\w-]+):/gm)].map((m) => m[1]));
     assert.deepEqual([...used].sort(), [...made].sort(), name);

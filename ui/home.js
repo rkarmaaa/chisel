@@ -1,32 +1,33 @@
 // The first page: a theme to start from and the changes most people want, each a tick.
+import { say } from './language.js';
 import { dropEmpty, set, values } from './sheet.js';
 
 /** What can be left out of the bar and of the Start menu, each with everything that goes with it. */
 export const BAR_PARTS = [
-  ['Linea superiore', 'line', ['#BackgroundStroke']],
-  ['Ora', 'clock', ['#TimeInnerTextBlock']],
-  ['Data', 'date', ['#DateInnerTextBlock']],
-  ['Rete e volume', 'volume', ['#ControlCenterButton']],
-  ['Freccia icone nascoste', 'chevron', ['ChevronIconView']],
-  ['Lingua della tastiera', 'keyboard', ['#NonActivatableStack']],
-  ['Mostra desktop', 'desktop', ['#ShowDesktopStack']],
+  [say('Top line'), 'line', ['#BackgroundStroke']],
+  [say('Time'), 'clock', ['#TimeInnerTextBlock']],
+  [say('Date'), 'date', ['#DateInnerTextBlock']],
+  [say('Network and volume'), 'volume', ['#ControlCenterButton']],
+  [say('Hidden icons arrow'), 'chevron', ['ChevronIconView']],
+  [say('Keyboard language'), 'keyboard', ['#NonActivatableStack']],
+  [say('Show desktop'), 'desktop', ['#ShowDesktopStack']],
 ];
 export const START_PARTS = [
-  ['Ricerca', 'search', ['StartMenu #SearchArea']],
-  ['App fissate', 'grid', ['StartMenu #PinnedList']],
-  ['Pulsante dei dettagli', 'more', ['StartMenu #ShowMorePinnedGrid Button']],
-  ['Consigliati', 'clock', ['StartMenu #TopLevelSuggestionsRoot']],
-  ['Cartelle', 'folder', ['StartMenu CategoryControl', 'StartMenu #AllListHeading']],
-  ['Barra in basso', 'foot', ['StartMenu #FooterArea']],
+  [say('Search|noun'), 'search', ['StartMenu #SearchArea']],
+  [say('Pinned apps'), 'grid', ['StartMenu #PinnedList']],
+  [say('Details button'), 'more', ['StartMenu #ShowMorePinnedGrid Button']],
+  [say('Recommended'), 'clock', ['StartMenu #TopLevelSuggestionsRoot']],
+  [say('Folders'), 'folder', ['StartMenu CategoryControl', 'StartMenu #AllListHeading']],
+  [say('Bottom bar'), 'foot', ['StartMenu #FooterArea']],
 ];
 
 /** Each a name, an icon and what it writes. */
 export const EFFECTS = [
-  ['Barra trasparente', 'glass', [['#BackgroundFill', 'background', 'transparent']]],
-  ['Un segno per ogni finestra', 'copies', [['#RunningIndicator', 'count', 'windows 5']]],
-  ['Icone più grandi al passaggio', 'size', [['TaskListButton:hover #Icon', 'scale', '1.15']]],
-  ['Mostra sempre tutte le app preferite', 'grid', [['StartMenu #PinnedList', 'height', 'fit-content']]],
-  ['Start alto quanto il contenuto', 'ends', [['StartMenu', 'height', 'fit-content']]],
+  [say('Transparent taskbar'), 'glass', [['#BackgroundFill', 'background', 'transparent']]],
+  [say('A mark for each window'), 'copies', [['#RunningIndicator', 'count', 'windows 5']]],
+  [say('Larger icons on hover'), 'size', [['TaskListButton:hover #Icon', 'scale', '1.15']]],
+  [say('Always show all pinned apps'), 'grid', [['StartMenu #PinnedList', 'height', 'fit-content']]],
+  [say('Start as tall as its content'), 'ends', [['StartMenu', 'height', 'fit-content']]],
 ];
 
 /** Whether the style takes what this selector names off the screen. */

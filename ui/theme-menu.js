@@ -1,6 +1,7 @@
 // The menu of themes: the user's own, saved by Chisel as files, and the included ones.
+import { say } from './language.js';
 import { rules } from './sheet.js';
-import { exportTheme, freeName, localFiles, look, readTheme, sameStyle, THEMES } from './themes.js';
+import { exportTheme, freeName, included, isTheme, localFiles, look, readTheme, sameStyle, THEMES } from './themes.js';
 
 const DOTS = ['#ff6b5e', '#ffcb3d', '#3ad0a2', '#6f97ff'];
 
@@ -13,7 +14,7 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
   const send = async (path, m) => {
     const r = await post(path, JSON.stringify(m));
     if (r?.ok) return r.text();
-    toast((await r?.text()) || 'Chisel non risponde: riaprilo');
+    toast((await r?.text()) || say('Chisel isn’t answering: open it again'));
     return null;
   };
 
@@ -28,8 +29,8 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
     const css = read();
     const name = readTheme(css, '').name;
     const mine = own.find((t) => t.name === name) ?? own.find((t) => sameStyle(t.css, css));
-    const from = mine ?? THEMES.find((t) => t.name === name);
-    const saved = from ? sameStyle(from.css, css) : !rules(css).some((r) => r.decls.length);
+    const from = mine ?? included(name);
+    const saved = from ? isTheme(from, css) : !rules(css).some((r) => r.decls.length);
     return { css, mine, from, saved };
   }
 
@@ -39,10 +40,10 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
     const { mine, from, saved } = current();
     if (home) $('home-themes').replaceChildren(...[...own, ...THEMES].map((t) => row(t, t === (mine ?? from), false)));
     if (!open) return;
-    $('current-name').textContent = from?.name ?? 'Stile attuale';
-    $('current-state').textContent = !from ? (saved ? 'vuoto' : 'non è tra i tuoi temi') : saved ? 'in uso' : 'modificato, non salvato nel tema';
+    $('current-name').textContent = from?.name ?? say('Current style');
+    $('current-state').textContent = !from ? (saved ? say('empty') : say('not one of your themes')) : saved ? say('in use') : say('changed, not saved in the theme');
     $('update').hidden = !mine || saved;
-    $('own').replaceChildren(...(own.length ? own.map((t) => row(t, t === mine)) : [el('p', {}, 'Ancora nessuno. Salva lo stile attuale o importa un tema.')]));
+    $('own').replaceChildren(...(own.length ? own.map((t) => row(t, t === mine)) : [el('p', {}, say('None yet. Save the current style or import a theme.'))]));
     $('included').replaceChildren(...THEMES.map((t) => row(t, t === from)));
   }
 
@@ -55,11 +56,11 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
       b.style.cssText = `--dot:${d};--on:${on};background:${app};border-radius:${Math.min(r, 10)}px`;
       strip.append(b);
     }
-    const name = el('b', {}, t.name, t.imported ? el('small', {}, 'importato') : null);
-    const use = el('button', { className: 'theme', title: `Applica “${t.name}”`, onclick: () => ask(t) }, name, el('span', { className: 'mini' }, strip));
+    const name = el('b', {}, t.name, t.imported ? el('small', {}, say('imported')) : null);
+    const use = el('button', { className: 'theme', title: say('Apply “{name}”', t), onclick: () => ask(t) }, name, el('span', { className: 'mini' }, strip));
     use.setAttribute('aria-current', String(used));
     if (!actions) return el('div', {}, use);
-    const more = el('button', { ariaLabel: `Altro su “${t.name}”`, title: 'Rinomina, aggiorna, esporta, elimina', onclick: () => openActions(t, more) }, icon('more'));
+    const more = el('button', { ariaLabel: say('More about “{name}”', t), title: say('Rename, update, export, delete'), onclick: () => openActions(t, more) }, icon('more'));
     return el('div', {}, use, more);
   }
 
@@ -70,7 +71,7 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
     if (saved) return apply(t);
     next = t;
     $('themes').showPopover();
-    $('leaving').firstElementChild.textContent = from ? `Hai modificato “${from.name}” e non l'hai salvato.` : 'Lo stile attuale non è tra i tuoi temi.';
+    $('leaving').firstElementChild.textContent = from ? say('You changed “{name}” and didn’t save it.', from) : say('The current style is not one of your themes.');
     show('leaving');
     $('leave-save').focus();
   }
@@ -78,13 +79,13 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
     write(t.css);
     show('current');
     $('themes').hidePopover();
-    toast(`Tema “${t.name}” applicato. Ctrl+Z per tornare indietro.`);
+    toast(say('Theme “{name}” applied. Ctrl+Z to go back.', t));
   }
   $('leave').onclick = () => apply(next);
   $('stay').onclick = () => show('current');
   $('leave-save').onclick = async () => {
     const { mine, from } = current();
-    if (await (mine ? update(mine) : create(from?.name ?? 'Il mio tema'))) apply(next);
+    if (await (mine ? update(mine) : create(from?.name ?? say('My theme')))) apply(next);
   };
 
   // ---- Saving
@@ -110,15 +111,15 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
 
   $('update').onclick = async () => {
     const { mine } = current();
-    if (await update(mine)) toast(`Tema “${mine.name}” aggiornato`);
+    if (await update(mine)) toast(say('Theme “{name}” updated', mine));
   };
   $('save-new').onclick = () => {
     const { from } = current();
-    askName(freeName(from?.name ?? 'Il mio tema', taken()), async (name) => {
+    askName(freeName(from?.name ?? say('My theme'), taken()), async (name) => {
       const t = await create(name);
       if (!t) return;
       write(t.css);
-      toast(`Tema “${t.name}” salvato`);
+      toast(say('Theme “{name}” saved', t));
     });
   };
 
@@ -150,23 +151,23 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
       then();
     };
     let sure = false;
-    const remove = item('trash', 'Elimina', async () => {
+    const remove = item('trash', say('Delete'), async () => {
       if (!sure) {
         sure = true;
-        return void (remove.lastChild.textContent = 'Elimina per sempre');
+        return void (remove.lastChild.textContent = say('Delete forever'));
       }
       menu.hidePopover();
       if ((await send('/theme/delete', { file: t.file })) === null) return load();
       own = own.filter((o) => o !== t);
       draw();
-      toast(`Tema “${t.name}” eliminato. La barra non cambia.`);
+      toast(say('Theme “{name}” deleted. The taskbar stays as it is.', t));
     });
     menu.replaceChildren(
-      item('save', 'Sostituisci con lo stile attuale', pick(async () => {
-        if (await update(t)) toast(`Tema “${t.name}” aggiornato`);
+      item('save', say('Replace with the current style'), pick(async () => {
+        if (await update(t)) toast(say('Theme “{name}” updated', t));
       })),
-      item('edit', 'Rinomina', pick(() => askName(t.name, (name) => rename(t, name)))),
-      item('export', 'Esporta', pick(() => download(t.name, t.css))),
+      item('edit', say('Rename'), pick(() => askName(t.name, (name) => rename(t, name)))),
+      item('export', say('Export'), pick(() => download(t.name, t.css))),
       remove,
     );
     showBy(menu, mark);
@@ -188,15 +189,15 @@ export function themeMenu({ $, el, icon, post, toast, showBy, read, write }) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     const files = localFiles(css);
-    toast(files.length ? `Tema esportato. Usa ${files.length === 1 ? "un'immagine" : `${files.length} immagini`} del tuo PC: altrove non si vedrà.` : 'Tema esportato');
+    toast(files.length ? say(files.length === 1 ? 'Theme exported. It uses a picture of this PC: elsewhere it won’t show.' : 'Theme exported. It uses {n} pictures of this PC: elsewhere they won’t show.', { n: files.length }) : say('Theme exported'));
   }
-  $('export').onclick = () => download(current().from?.name ?? 'Il mio tema', read());
+  $('export').onclick = () => download(current().from?.name ?? say('My theme'), read());
 
   async function openFile(file) {
     if (!file) return;
-    if (file.size > 1e6) return toast('Il file è troppo grande per essere un tema');
+    if (file.size > 1e6) return toast(say('The file is too big to be a theme'));
     const t = readTheme(await file.text(), file.name.replace(/\.css$/i, ''));
-    if (!rules(t.css).some((r) => r.closed)) return toast('Questo file non contiene uno stile');
+    if (!rules(t.css).some((r) => r.closed)) return toast(say('This file has no style in it'));
     await load();
     const made = await create(t.name, t.css, true);
     if (!made) return;

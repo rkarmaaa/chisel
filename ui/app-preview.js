@@ -1,5 +1,6 @@
 // Draws one app of the taskbar in each of its states, with the style as it is now. The bar itself shows only the states
 // the apps are in at the moment, so these are worked out here: the same cascade, over elements made up for the purpose.
+import { say } from './language.js';
 import { icon } from './icons.js';
 import { four } from './box.js';
 import { resolve, rules, variables, withBorder, words } from './sheet.js';
@@ -7,17 +8,20 @@ import { readSymbol, symbolSvg } from './symbols.js';
 
 /** What there is to see. An app that loads has the bar in place of its mark. */
 const SCENES = [
-  { name: 'Non aperta', states: ['closed'] },
-  { name: 'Aperta', states: ['running'] },
-  { name: 'Attiva', states: ['active', 'running'] },
-  { name: 'Mouse sopra', states: ['hover', 'running'] },
-  { name: 'Premuta', states: ['pressed', 'running'] },
-  { name: 'Chiede attenzione', states: ['attention', 'running'] },
-  { name: 'Tre finestre', states: ['multiple', 'running'], windows: 3 },
-  { name: 'Caricamento', states: ['running'], loading: true },
-  { name: 'In pausa', states: ['paused', 'running'], loading: true },
-  { name: 'Errore', states: ['error', 'running'], loading: true },
+  { name: say('Not open'), states: ['closed'] },
+  { name: say('Open'), states: ['running'] },
+  { name: say('Active'), states: ['active', 'running'] },
+  { name: say('Hover'), states: ['hover', 'running'] },
+  { name: say('Pressed'), states: ['pressed', 'running'] },
+  { name: say('Needs attention'), states: ['attention', 'running'] },
+  { name: say('Three windows'), states: ['multiple', 'running'], windows: 3 },
+  { name: say('Loading'), states: ['running'], loading: true },
+  { name: say('Paused'), states: ['paused', 'running'], loading: true },
+  { name: say('Error'), states: ['error', 'running'], loading: true },
 ];
+
+/** Two bars with so many apps each, so that all of them are in sight. */
+const ROW = 5;
 
 // ---- The cascade, as crates/core/src/css.rs has it
 
@@ -165,7 +169,7 @@ function drawIcon(own, name) {
 }
 
 function drawApp(t, { text, app, picture: name, many }) {
-  // The second background shows only with two windows, whatever else the app is doing.
+  // On the page of the second background every app has two windows, whatever else it's doing.
   if (many && !t.windows && !t.loading && !t.states.includes('closed')) t = { ...t, windows: 2, states: ['multiple', ...t.states] };
   const colors = usualColors();
   const button = { ty: 'TaskListButton', id: 'TaskListButton', title: app ?? '' };
@@ -180,9 +184,13 @@ function drawApp(t, { text, app, picture: name, many }) {
   // As much smaller than the button as Windows makes it.
   if (height) plate.style.setProperty('height', length(height));
   body.append(plate);
-  if (t.windows) {
+  const mark = of('Rectangle', 'RunningIndicator');
+  // With a mark for each window there is a single background, as in `is_single` of the engine.
+  if (t.windows && marksFor(mark.count, t.windows) < 2) {
     plate.style.right = '7px';
-    body.append(wear(div('app-second', '#MultiWindowElement'), of('Border', 'MultiWindowElement'), { background: colors.second, 'border-width': '1px', 'border-color': colors.edge, 'border-radius': '0px 4px 4px 0px', width: '16px' }));
+    // Windows gives it a color only while the button has one too.
+    const usual = near ? { background: colors.second, 'border-color': colors.edge } : { background: 'transparent', 'border-color': 'transparent' };
+    body.append(wear(div('app-second', '#MultiWindowElement'), of('Border', 'MultiWindowElement'), { ...usual, 'border-width': '1px', 'border-radius': '4px', width: '16px' }));
   }
   body.append(drawIcon(of('Image', 'Icon'), name));
   if (t.loading) {
@@ -192,10 +200,10 @@ function drawApp(t, { text, app, picture: name, many }) {
     shape.style.setProperty('--bar', color ?? (has('error') ? colors.alarm : has('paused') ? colors.pause : colors.accent));
     body.append(shape);
   } else if (!has('closed')) {
-    const mark = of('Rectangle', 'RunningIndicator');
     const { gap, count, ...rest } = mark;
     const usual = { background: has('active') ? colors.accent : has('attention') ? colors.alarm : colors.mark, width: has('active') || has('attention') ? '16px' : '6px', height: '3px', 'border-radius': '1.5px' };
     const row = div('app-marks', '#RunningIndicator', ...Array.from({ length: marksFor(count, t.windows ?? 1) }, () => wear(div('app-mark'), rest, usual)));
+    row.style.gap = '3px';
     if (gap) row.style.gap = length(words(gap).at(-1));
     body.append(row);
   }
@@ -216,16 +224,18 @@ function drawBar(text) {
  * two windows everywhere, `isNow(scene)` and `choose(scene, selector)`.
  */
 export function drawAppPreview(box, options) {
-  const focused = [...box.children].indexOf(document.activeElement);
+  const focused = [...box.querySelectorAll('button')].indexOf(document.activeElement);
   box.style.setProperty('--bar-height', `${Math.min(96, Math.max(24, options.bar || 48))}px`);
-  box.replaceChildren(drawBar(options.text), ...SCENES.map((t, i) => {
+  const scene = (t, i) => {
     const b = Object.assign(document.createElement('button'), {
       ariaPressed: String(options.isNow(t)),
       onclick: (e) => options.choose(t, e.target.closest('[data-sel]')?.dataset.sel),
     });
-    b.style.gridArea = `1 / ${i + 1}`;
+    b.style.gridArea = `1 / ${i % ROW + 1}`;
     b.append(drawApp(t, options), div('app-name', '', t.name));
     return b;
-  }));
-  box.children[focused]?.focus();
+  };
+  const all = SCENES.map(scene);
+  box.replaceChildren(...[0, ROW].map((from) => div('app-row', '', drawBar(options.text), ...all.slice(from, from + ROW))));
+  all[focused]?.focus();
 }

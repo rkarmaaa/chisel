@@ -1,4 +1,4 @@
-/* Lo stile della tua barra. Ogni modifica si vede subito.
+/* The style of your taskbar. Every change shows at once.
 
-   Elementi:  TaskListButton  #BackgroundFill  TaskListButton[title*="Chrome"]
-   Effetti:   backdrop-filter: blur(20px)   grain: 0.08   border-radius: 12px */
+   Elements:  TaskListButton  #BackgroundFill  TaskListButton[title*="Chrome"]
+   Effects:   backdrop-filter: blur(20px)   grain: 0.08   border-radius: 12px */

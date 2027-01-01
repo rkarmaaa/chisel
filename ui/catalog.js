@@ -3,18 +3,20 @@
 // Size, margins and the like are offered wherever Windows has them, except in `hide`: tried
 // on the bar, those change nothing there.
 
+import { say } from './language.js';
+
 /** States an element can be styled in, with the words for app buttons and for the tray. */
 export const STATES = {
-  active: ['Attiva', 'Aperto'],
-  hover: ['Mouse sopra'],
-  pressed: ['Premuta', 'Premuto'],
-  running: ['Aperta'],
-  closed: ['Non aperta'],
-  multiple: ['Più finestre'],
-  attention: ['Chiede attenzione'],
-  error: ['Errore'],
-  paused: ['In pausa'],
-  completed: ['Completata'],
+  active: [say('Active'), say('Open|tray')],
+  hover: [say('Hover')],
+  pressed: [say('Pressed'), say('Pressed|tray')],
+  running: [say('Open')],
+  closed: [say('Not open')],
+  multiple: [say('Several windows')],
+  attention: [say('Needs attention')],
+  error: [say('Error')],
+  paused: [say('Paused')],
+  completed: [say('Done')],
 };
 const APP = ['active', 'hover', 'pressed', 'running', 'closed', 'multiple', 'attention'];
 const DOT = ['active', 'hover', 'multiple', 'attention', 'error', 'paused', 'completed'];
@@ -28,73 +30,73 @@ export const withState = (selector, state) => (state ? selector.replace(/^(Start
  * opens only under the pointer, is listed all the same.
  */
 export const CATALOG = [
-  ['Barra', [
-    { name: 'Sfondo della barra', icon: 'bar', sel: '#BackgroundFill', show: ['fill', 'glass', 'look'], kids: [
-      { name: 'Linea superiore', icon: 'line', sel: '#BackgroundStroke', show: ['fill', 'size', 'look'] },
-      { name: 'Anteprima delle finestre', icon: 'window', sel: '#HoverFlyoutBackground', show: ['border', 'shadow', 'look'], away: true },
+  [say('Taskbar'), [
+    { name: say('Taskbar background'), icon: 'bar', sel: '#BackgroundFill', show: ['fill', 'glass', 'look'], kids: [
+      { name: say('Top line'), icon: 'line', sel: '#BackgroundStroke', show: ['fill', 'size', 'look'] },
+      { name: say('Window previews'), icon: 'window', sel: '#HoverFlyoutBackground', show: ['border', 'shadow', 'look'], away: true },
     ] },
   ]],
   ['App', [
-    { name: 'Pulsanti delle app', icon: 'app', sel: 'TaskListButton', hide: ['padding'], show: ['fill', 'glass', 'border', 'move', 'look'], single: true, states: APP, kids: [
-      { name: 'Icone', icon: 'image', sel: 'TaskListButton #Icon', hide: ['space'], show: ['image', 'icon', 'move', 'look'], single: true, states: APP },
-      { name: 'Indicatore', icon: 'dot', sel: '#RunningIndicator', show: ['fill', 'marks', 'border', 'size', 'look'], states: DOT },
-      { name: 'Secondo sfondo', icon: 'layers', sel: '#MultiWindowElement', hide: ['padding'], show: ['fill', 'border', 'size', 'look'], states: APP.slice(0, 3), away: true, note: 'Quando un’app ha due o più finestre' },
-      { name: 'Caricamento', icon: 'loading', sel: '#ProgressIndicator', hide: ['padding', 'glass'], show: ['load', 'corners', 'size', 'look'], states: ['error', 'paused'], away: true, note: 'Mentre un’app copia, scarica o installa' },
+    { name: say('App buttons'), icon: 'app', sel: 'TaskListButton', hide: ['padding'], show: ['fill', 'glass', 'border', 'move', 'look'], single: true, states: APP, kids: [
+      { name: say('Icons'), icon: 'image', sel: 'TaskListButton #Icon', hide: ['space'], show: ['image', 'icon', 'move', 'look'], single: true, states: APP },
+      { name: say('Indicator'), icon: 'dot', sel: '#RunningIndicator', show: ['fill', 'marks', 'border', 'size', 'look'], states: DOT },
+      { name: say('Second background'), icon: 'layers', sel: '#MultiWindowElement', hide: ['padding'], show: ['fill', 'border', 'size', 'look'], states: APP.slice(0, 3), away: true, note: say('When an app has two or more windows') },
+      { name: say('Loading'), icon: 'loading', sel: '#ProgressIndicator', hide: ['padding', 'glass'], show: ['load', 'corners', 'size', 'look'], states: ['error', 'paused'], away: true, note: say('While an app copies, downloads or installs') },
     ] },
-    { name: 'Pulsante Start', icon: 'start', sel: '#LaunchListButton', hide: ['padding', 'space'], show: ['fill', 'glass', 'border', 'move', 'look'], states: APP.slice(0, 3), kids: [
-      { name: 'Icona Start', icon: 'image', sel: '#LaunchListButton #Icon', hide: ['space'], show: ['icon', 'move', 'look'], states: APP.slice(0, 3) },
+    { name: say('Start button'), icon: 'start', sel: '#LaunchListButton', hide: ['padding', 'space'], show: ['logo', 'fill', 'glass', 'border', 'move', 'look'], states: APP.slice(0, 3), kids: [
+      { name: say('Start icon'), icon: 'image', sel: '#LaunchListButton #Icon', hide: ['space'], show: ['logo', 'icon', 'move', 'look'], states: APP.slice(0, 3), twins: true },
     ] },
   ]],
-  ['Area di notifica', [
-    { name: 'Sfondo dell\'area', icon: 'bar', sel: '#SystemTrayFrameGrid', show: ['fill', 'border', 'look'], kids: [
-      { name: 'Testi e simboli', icon: 'text', sel: 'SystemTrayFrame', hide: ['glass', 'padding'], show: ['text', 'fill', 'look'] },
+  [say('Notification area'), [
+    { name: say('Area background'), icon: 'bar', sel: '#SystemTrayFrameGrid', show: ['fill', 'border', 'look'], kids: [
+      { name: say('Texts and symbols'), icon: 'text', sel: 'SystemTrayFrame', hide: ['glass', 'padding'], show: ['text', 'fill', 'look'] },
     ] },
-    { name: 'Orologio e notifiche', icon: 'bell', sel: '#NotificationCenterButton', hide: ['padding'], show: ['text', 'fill', 'border', 'move', 'look'], states: TRAY, tray: true, kids: [
-      { name: 'Ora', icon: 'clock', sel: '#TimeInnerTextBlock', hide: ['place'], show: ['text', 'look'], states: TRAY, tray: true },
-      { name: 'Data', icon: 'date', sel: '#DateInnerTextBlock', hide: ['place'], show: ['text', 'look'], states: TRAY, tray: true },
+    { name: say('Clock and notifications'), icon: 'bell', sel: '#NotificationCenterButton', hide: ['padding'], show: ['text', 'fill', 'border', 'move', 'look'], states: TRAY, tray: true, kids: [
+      { name: say('Time'), icon: 'clock', sel: '#TimeInnerTextBlock', hide: ['place'], show: ['text', 'look'], states: TRAY, tray: true },
+      { name: say('Date'), icon: 'date', sel: '#DateInnerTextBlock', hide: ['place'], show: ['text', 'look'], states: TRAY, tray: true },
     ] },
-    { name: 'Rete e volume', icon: 'volume', sel: '#ControlCenterButton', hide: ['padding'], show: ['text', 'fill', 'border', 'move', 'look'], states: TRAY, tray: true, kids: [
-      { name: 'Simboli', icon: 'spark', sel: '#ControlCenterButton #InnerTextBlock', hide: ['place', 'move'], show: ['text', 'move', 'look'], states: TRAY, tray: true },
+    { name: say('Network and volume'), icon: 'volume', sel: '#ControlCenterButton', hide: ['padding'], show: ['text', 'fill', 'border', 'move', 'look'], states: TRAY, tray: true, kids: [
+      { name: say('Symbols'), icon: 'spark', sel: '#ControlCenterButton #InnerTextBlock', hide: ['place', 'move'], show: ['text', 'move', 'look'], states: TRAY, tray: true },
     ] },
-    { name: 'Freccia icone nascoste', icon: 'chevron', sel: 'ChevronIconView', hide: ['padding'], show: ['text', 'fill', 'border', 'move', 'look'], states: TRAY, tray: true, kids: [
-      { name: 'Riquadro che si apre', icon: 'tray', sel: '#OverflowFlyoutBackgroundBorder', show: ['fill', 'glass', 'border', 'shadow', 'look'] },
-      { name: 'Icone', icon: 'image', sel: 'NotifyIconView', hide: ['padding'], show: ['fill', 'border', 'move', 'look'], states: TRAY, tray: true },
+    { name: say('Hidden icons arrow'), icon: 'chevron', sel: 'ChevronIconView', hide: ['padding'], show: ['text', 'fill', 'border', 'move', 'look'], states: TRAY, tray: true, kids: [
+      { name: say('Panel that opens'), icon: 'tray', sel: '#OverflowFlyoutBackgroundBorder', show: ['fill', 'glass', 'border', 'shadow', 'look'] },
+      { name: say('Icons'), icon: 'image', sel: 'NotifyIconView', hide: ['padding'], show: ['fill', 'border', 'move', 'look'], states: TRAY, tray: true },
     ] },
-    { name: 'Lingua della tastiera', icon: 'keyboard', sel: '#NonActivatableStack', show: ['text', 'look'] },
-    { name: 'Mostra desktop', icon: 'desktop', sel: '#ShowDesktopStack', hide: ['glass', 'padding', 'place'], show: ['size', 'look'] },
+    { name: say('Keyboard language'), icon: 'keyboard', sel: '#NonActivatableStack', show: ['text', 'look'] },
+    { name: say('Show desktop'), icon: 'desktop', sel: '#ShowDesktopStack', hide: ['glass', 'padding', 'place'], show: ['size', 'look'] },
   ]],
-  ['Menu Start', [
-    { name: 'Opzioni generali', icon: 'gear', sel: 'StartMenu', show: ['menu', 'sections', 'text'], note: 'Valgono per tutto il menu' },
-    { name: 'Sfondo del menu', icon: 'bar', sel: 'StartMenu #AcrylicBorder', show: ['fill', 'glass', 'border', 'shadow', 'look'], depth: 36 },
-    { name: 'Contenitore della ricerca', icon: 'band', sel: 'StartMenu #SearchArea', hide: ['size', 'space', 'place'], show: ['fill', 'glass', 'border', 'padding', 'look'], kids: [
-      { name: 'Barra di ricerca', icon: 'search', sel: 'StartMenu #SearchBoxToggleButton #BorderElement', hide: ['space', 'place'], show: ['fill', 'border', 'size', 'padding', 'look'], usual: { padding: '7px 16px' }, twins: true },
-      { name: 'Icona di ricerca', icon: 'spark', sel: 'StartMenu #SearchIconOn, StartMenu #SearchIconOff', hide: ['size'], show: ['image', 'icon', 'move', 'look'], symbols: true, twins: true },
-      { name: 'Testo della ricerca', icon: 'text', sel: 'StartMenu #PlaceholderText', show: ['text', 'look'] },
+  [say('Start menu'), [
+    { name: say('General options'), icon: 'options', sel: 'StartMenu', show: ['menu', 'sections', 'text'], note: say('They apply to the whole menu') },
+    { name: say('Menu background'), icon: 'bar', sel: 'StartMenu #AcrylicBorder', show: ['fill', 'glass', 'border', 'shadow', 'look'], depth: 36 },
+    { name: say('Search container'), icon: 'band', sel: 'StartMenu #SearchArea', hide: ['size', 'space', 'place'], show: ['fill', 'glass', 'border', 'padding', 'look'], kids: [
+      { name: say('Search box'), icon: 'search', sel: 'StartMenu #SearchBoxToggleButton #BorderElement', hide: ['space', 'place'], show: ['fill', 'border', 'size', 'padding', 'look'], usual: { padding: '7px 16px' }, twins: true },
+      { name: say('Search icon'), icon: 'spark', sel: 'StartMenu #SearchIconOn, StartMenu #SearchIconOff', hide: ['size'], show: ['image', 'icon', 'move', 'look'], symbols: true, twins: true },
+      { name: say('Search text'), icon: 'text', sel: 'StartMenu #PlaceholderText', show: ['text', 'look'] },
     ] },
-    { name: 'Contenuto del menu', icon: 'sides', sel: 'StartMenu #AllAppsGrid', hide: ['size', 'place', 'glass'], show: ['padding', 'space', 'look'], kids: [
-      { name: 'Sfondo del contenuto', icon: 'bar', sel: 'StartMenu #AcrylicOverlay', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'border', 'look'] },
-      { name: 'Titoli delle sezioni', icon: 'text', sel: 'StartMenu #PinnedListHeaderText, StartMenu #TopLevelSuggestionsListHeaderText, StartMenu #AllListHeadingText', hide: ['size', 'padding'], show: ['text', 'space', 'look'], twins: true },
+    { name: say('Menu content'), icon: 'sides', sel: 'StartMenu #AllAppsGrid', hide: ['size', 'place', 'glass'], show: ['padding', 'space', 'look'], kids: [
+      { name: say('Content background'), icon: 'bar', sel: 'StartMenu #AcrylicOverlay', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'border', 'look'] },
+      { name: say('Section titles'), icon: 'text', sel: 'StartMenu #PinnedListHeaderText, StartMenu #TopLevelSuggestionsListHeaderText, StartMenu #AllListHeadingText', hide: ['size', 'padding'], show: ['text', 'space', 'look'], twins: true },
     ] },
-    { name: 'App fissate', icon: 'grid', sel: 'StartMenu #PinnedList', hide: ['size', 'padding', 'place', 'glass'], show: ['all', 'gap', 'space', 'look'], gap: '0px 0px', kids: [
-      { name: 'Riquadri', icon: 'app', sel: 'StartMenu #PinnedList GridViewItem #ContentBorder', hide: ['size'], show: ['fill', 'border', 'look'] },
-      { name: 'Icone', icon: 'image', sel: 'StartMenu #PinnedList #Logo', show: ['icon', 'move', 'look'] },
-      { name: 'Nomi', icon: 'text', sel: 'StartMenu #PinnedList #DisplayName', show: ['text', 'look'] },
-      { name: 'Mostra o nascondi dettagli', icon: 'more', sel: 'StartMenu #ShowMorePinnedGrid Button', show: ['fill', 'border', 'text', 'look'] },
+    { name: say('Pinned apps'), icon: 'grid', sel: 'StartMenu #PinnedList', hide: ['size', 'padding', 'place', 'glass'], show: ['all', 'gap', 'space', 'look'], gap: '0px 0px', kids: [
+      { name: say('Tiles'), icon: 'app', sel: 'StartMenu #PinnedList GridViewItem #ContentBorder', hide: ['size'], show: ['fill', 'border', 'look'] },
+      { name: say('Icons'), icon: 'image', sel: 'StartMenu #PinnedList #Logo', show: ['icon', 'move', 'look'] },
+      { name: say('Names'), icon: 'text', sel: 'StartMenu #PinnedList #DisplayName', show: ['text', 'look'] },
+      { name: say('Show or hide details'), icon: 'more', sel: 'StartMenu #ShowMorePinnedGrid Button', show: ['fill', 'border', 'text', 'look'] },
     ] },
-    { name: 'Consigliati', icon: 'clock', sel: 'StartMenu #TopLevelSuggestionsRoot', hide: ['size', 'padding', 'glass'], show: ['space', 'look'], kids: [
-      { name: 'Mostra tutto', icon: 'more', sel: 'StartMenu #ShowMoreSuggestionsButton', show: ['fill', 'border', 'text', 'look'] },
+    { name: say('Recommended'), icon: 'clock', sel: 'StartMenu #TopLevelSuggestionsRoot', hide: ['size', 'padding', 'glass'], show: ['space', 'look'], kids: [
+      { name: say('Show all'), icon: 'more', sel: 'StartMenu #ShowMoreSuggestionsButton', show: ['fill', 'border', 'text', 'look'] },
     ] },
-    { name: 'Cartelle', icon: 'folder', sel: 'StartMenu CategoryControl', hide: ['size', 'space', 'padding', 'glass'], show: ['gap', 'move', 'look'], gap: '12px 27px', columns: 4, kids: [
-      { name: 'Riquadri', icon: 'app', sel: 'StartMenu CategoryControl > #RootGrid > Border', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'border', 'look'] },
-      { name: 'Icone', icon: 'image', sel: 'StartMenu #AllAppsTileLogo', show: ['icon', 'move', 'look'] },
-      { name: 'Nomi', icon: 'text', sel: 'StartMenu #SeeAllButtonLabelTextblock', show: ['text', 'look'] },
-      { name: 'Visualizzazione', icon: 'gear', sel: 'StartMenu #ViewSelectionButton', show: ['fill', 'border', 'look'] },
-      { name: 'Cartella aperta', icon: 'window', sel: 'StartMenu #StartFolderModal > #Root > Border', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'border', 'shadow', 'look'], away: true },
+    { name: say('Folders'), icon: 'folder', sel: 'StartMenu CategoryControl', hide: ['size', 'space', 'padding', 'glass'], show: ['gap', 'move', 'look'], gap: '12px 27px', columns: 4, kids: [
+      { name: say('Tiles'), icon: 'app', sel: 'StartMenu CategoryControl > #RootGrid > Border', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'border', 'look'] },
+      { name: say('Icons'), icon: 'image', sel: 'StartMenu #AllAppsTileLogo', show: ['icon', 'move', 'look'] },
+      { name: say('Names'), icon: 'text', sel: 'StartMenu #SeeAllButtonLabelTextblock', show: ['text', 'look'] },
+      { name: say('View'), icon: 'options', sel: 'StartMenu #ViewSelectionButton', show: ['fill', 'border', 'look'] },
+      { name: say('Open folder'), icon: 'window', sel: 'StartMenu #StartFolderModal > #Root > Border', hide: ['size', 'space', 'padding', 'place'], show: ['fill', 'glass', 'border', 'shadow', 'look'], away: true },
     ] },
-    { name: 'Contenitore in basso', icon: 'foot', sel: 'StartMenu #FooterArea', hide: ['size', 'space', 'place'], show: ['fill', 'glass', 'border', 'padding', 'look'], kids: [
-      { name: 'Barra in basso', icon: 'line', sel: 'StartMenu #RootPanel', show: ['fill', 'border', 'size', 'padding', 'text', 'look'] },
-      { name: 'Nome utente', icon: 'user', sel: 'StartMenu #UserTileNameText', show: ['text', 'look'] },
-      { name: 'Pulsante di spegnimento', icon: 'power', sel: 'StartMenu NavigationPaneButton#PowerButton', show: ['fill', 'border', 'look'], states: ['hover', 'pressed'] },
+    { name: say('Bottom container'), icon: 'foot', sel: 'StartMenu #FooterArea', hide: ['size', 'space', 'place'], show: ['fill', 'glass', 'border', 'padding', 'look'], kids: [
+      { name: say('Bottom bar'), icon: 'line', sel: 'StartMenu #RootPanel', show: ['fill', 'border', 'size', 'padding', 'text', 'look'] },
+      { name: say('User name'), icon: 'user', sel: 'StartMenu #UserTileNameText', show: ['text', 'look'] },
+      { name: say('Power button'), icon: 'power', sel: 'StartMenu NavigationPaneButton#PowerButton', show: ['fill', 'border', 'look'], states: ['hover', 'pressed'] },
     ] },
   ]],
 ];
