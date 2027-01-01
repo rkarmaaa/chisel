@@ -1,13 +1,11 @@
 windows_core::link!("user32.dll" "system" fn AppendMenuW(hmenu : HMENU, uflags : UINT, uidnewitem : UINT_PTR, lpnewitem : windows_core::PCWSTR) -> windows_core::BOOL);
 windows_core::link!("kernel32.dll" "system" fn AttachConsole(dwprocessid : DWORD) -> windows_core::BOOL);
 windows_core::link!("bcrypt.dll" "system" fn BCryptHash(halgorithm : BCRYPT_ALG_HANDLE, pbsecret : PUCHAR, cbsecret : ULONG, pbinput : PUCHAR, cbinput : ULONG, pboutput : PUCHAR, cboutput : ULONG) -> windows_core::NTSTATUS);
-windows_core::link!("gdi32.dll" "system" fn BitBlt(hdc : HDC, x : i32, y : i32, cx : i32, cy : i32, hdcsrc : HDC, x1 : i32, y1 : i32, rop : DWORD) -> windows_core::BOOL);
 windows_core::link!("kernel32.dll" "system" fn CloseHandle(hobject : HANDLE) -> windows_core::BOOL);
 windows_core::link!("ole32.dll" "system" fn CoCreateInstance(rclsid : *const IID, punkouter : *mut core::ffi::c_void, dwclscontext : DWORD, riid : *const IID, ppv : *mut LPVOID) -> windows_core::HRESULT);
 windows_core::link!("ole32.dll" "system" fn CoInitializeEx(pvreserved : LPVOID, dwcoinit : DWORD) -> windows_core::HRESULT);
 windows_core::link!("ole32.dll" "system" fn CoTaskMemFree(pv : LPVOID));
 windows_core::link!("advapi32.dll" "system" fn ConvertSidToStringSidW(sid : PSID, stringsid : *mut windows_core::PWSTR) -> windows_core::BOOL);
-windows_core::link!("gdi32.dll" "system" fn CreateCompatibleBitmap(hdc : HDC, cx : i32, cy : i32) -> HBITMAP);
 windows_core::link!("gdi32.dll" "system" fn CreateCompatibleDC(hdc : HDC) -> HDC);
 windows_core::link!("kernel32.dll" "system" fn CreateEventW(lpeventattributes : LPSECURITY_ATTRIBUTES, bmanualreset : windows_core::BOOL, binitialstate : windows_core::BOOL, lpname : windows_core::PCWSTR) -> HANDLE);
 windows_core::link!("user32.dll" "system" fn CreatePopupMenu() -> HMENU);
@@ -31,9 +29,9 @@ windows_core::link!("user32.dll" "system" fn FindWindowW(lpclassname : windows_c
 windows_core::link!("kernel32.dll" "system" fn FreeConsole() -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn GetClassNameW(hwnd : HWND, lpclassname : windows_core::PWSTR, nmaxcount : i32) -> i32);
 windows_core::link!("user32.dll" "system" fn GetClientRect(hwnd : HWND, lprect : LPRECT) -> windows_core::BOOL);
+windows_core::link!("kernel32.dll" "system" fn GetCurrentThread() -> HANDLE);
 windows_core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> DWORD);
 windows_core::link!("user32.dll" "system" fn GetCursorPos(lppoint : LPPOINT) -> windows_core::BOOL);
-windows_core::link!("user32.dll" "system" fn GetDC(hwnd : HWND) -> HDC);
 windows_core::link!("gdi32.dll" "system" fn GetDIBits(hdc : HDC, hbm : HBITMAP, start : UINT, clines : UINT, lpvbits : LPVOID, lpbmi : LPBITMAPINFO, usage : UINT) -> i32);
 windows_core::link!("user32.dll" "system" fn GetDpiForSystem() -> UINT);
 windows_core::link!("user32.dll" "system" fn GetDpiForWindow(hwnd : HWND) -> UINT);
@@ -92,17 +90,17 @@ windows_core::link!("advapi32.dll" "system" fn RegOpenKeyExW(hkey : HKEY, lpsubk
 windows_core::link!("advapi32.dll" "system" fn RegSetKeyValueW(hkey : HKEY, lpsubkey : windows_core::PCWSTR, lpvaluename : windows_core::PCWSTR, dwtype : DWORD, lpdata : LPCVOID, cbdata : DWORD) -> LSTATUS);
 windows_core::link!("user32.dll" "system" fn RegisterClassW(lpwndclass : *const WNDCLASSW) -> ATOM);
 windows_core::link!("user32.dll" "system" fn RegisterWindowMessageW(lpstring : windows_core::PCWSTR) -> UINT);
-windows_core::link!("user32.dll" "system" fn ReleaseDC(hwnd : HWND, hdc : HDC) -> i32);
 windows_core::link!("shell32.dll" "system" fn SHChangeNotifyDeregister(ulid : ULONG) -> windows_core::BOOL);
 windows_core::link!("shell32.dll" "system" fn SHChangeNotifyRegister(hwnd : HWND, fsources : i32, fevents : LONG, wmsg : UINT, centries : i32, pshcne : *const SHChangeNotifyEntry) -> ULONG);
 windows_core::link!("shell32.dll" "system" fn SHCreateItemFromParsingName(pszpath : windows_core::PCWSTR, pbc : *mut core::ffi::c_void, riid : *const IID, ppv : *mut *mut core::ffi::c_void) -> windows_core::HRESULT);
 windows_core::link!("shell32.dll" "system" fn SHEmptyRecycleBinW(hwnd : HWND, pszrootpath : windows_core::PCWSTR, dwflags : DWORD) -> windows_core::HRESULT);
 windows_core::link!("shell32.dll" "system" fn SHParseDisplayName(pszname : windows_core::PCWSTR, pbc : *mut core::ffi::c_void, ppidl : *mut LPITEMIDLIST, sfgaoin : SFGAOF, psfgaoout : *mut SFGAOF) -> windows_core::HRESULT);
 windows_core::link!("shell32.dll" "system" fn SHQueryRecycleBinW(pszrootpath : windows_core::PCWSTR, pshqueryrbinfo : LPSHQUERYRBINFO) -> windows_core::HRESULT);
-windows_core::link!("gdi32.dll" "system" fn SelectObject(hdc : HDC, h : HGDIOBJ) -> HGDIOBJ);
+windows_core::link!("user32.dll" "system" fn SendMessageTimeoutW(hwnd : HWND, msg : UINT, wparam : WPARAM, lparam : LPARAM, fuflags : UINT, utimeout : UINT, lpdwresult : PDWORD_PTR) -> LRESULT);
 windows_core::link!("kernel32.dll" "system" fn SetEvent(hevent : HANDLE) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn SetForegroundWindow(hwnd : HWND) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn SetProcessDpiAwarenessContext(value : DPI_AWARENESS_CONTEXT) -> windows_core::BOOL);
+windows_core::link!("kernel32.dll" "system" fn SetThreadPriority(hthread : HANDLE, npriority : i32) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn SetTimer(hwnd : HWND, nidevent : UINT_PTR, uelapse : UINT, lptimerfunc : TIMERPROC) -> UINT_PTR);
 windows_core::link!("user32.dll" "system" fn SetWinEventHook(eventmin : DWORD, eventmax : DWORD, hmodwineventproc : HMODULE, pfnwineventproc : WINEVENTPROC, idprocess : DWORD, idthread : DWORD, dwflags : DWORD) -> HWINEVENTHOOK);
 windows_core::link!("user32.dll" "system" fn SetWindowPos(hwnd : HWND, hwndinsertafter : HWND, x : i32, y : i32, cx : i32, cy : i32, uflags : UINT) -> windows_core::BOOL);
@@ -113,7 +111,6 @@ windows_core::link!("user32.dll" "system" fn SystemParametersInfoW(uiaction : UI
 windows_core::link!("user32.dll" "system" fn TrackPopupMenu(hmenu : HMENU, uflags : UINT, x : i32, y : i32, nreserved : i32, hwnd : HWND, prcrect : *const RECT) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn TranslateMessage(lpmsg : *const MSG) -> windows_core::BOOL);
 windows_core::link!("user32.dll" "system" fn UnhookWinEvent(hwineventhook : HWINEVENTHOOK) -> windows_core::BOOL);
-windows_core::link!("user32.dll" "system" fn UpdateLayeredWindow(hwnd : HWND, hdcdst : HDC, pptdst : *const POINT, psize : *const SIZE, hdcsrc : HDC, pptsrc : *const POINT, crkey : COLORREF, pblend : *const BLENDFUNCTION, dwflags : DWORD) -> windows_core::BOOL);
 windows_core::link!("version.dll" "system" fn VerQueryValueW(pblock : LPCVOID, lpsubblock : windows_core::PCWSTR, lplpbuffer : *mut LPVOID, pulen : PUINT) -> windows_core::BOOL);
 windows_core::link!("kernel32.dll" "system" fn WaitForSingleObject(hhandle : HANDLE, dwmilliseconds : DWORD) -> DWORD);
 windows_core::link!("winhttp.dll" "system" fn WinHttpCloseHandle(hinternet : HINTERNET) -> windows_core::BOOL);
@@ -172,14 +169,6 @@ pub struct BITMAPINFOHEADER {
     pub biClrUsed: DWORD,
     pub biClrImportant: DWORD,
 }
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct BLENDFUNCTION {
-    pub BlendOp: BYTE,
-    pub BlendFlags: BYTE,
-    pub SourceConstantAlpha: BYTE,
-    pub AlphaFormat: BYTE,
-}
 pub type BYTE = u8;
 pub type COLORREF = u32;
 #[repr(C)]
@@ -216,7 +205,6 @@ pub type DPI_AWARENESS_CONTEXT = *mut DPI_AWARENESS_CONTEXT__;
 pub struct DPI_AWARENESS_CONTEXT__ {
     pub unused: i32,
 }
-pub const DWMWA_CLOAK: DWMWINDOWATTRIBUTE = 13;
 pub const DWMWA_CLOAKED: DWMWINDOWATTRIBUTE = 14;
 pub const DWMWA_EXTENDED_FRAME_BOUNDS: DWMWINDOWATTRIBUTE = 9;
 pub const DWMWA_TRANSITIONS_FORCEDISABLED: DWMWINDOWATTRIBUTE = 3;
@@ -336,6 +324,7 @@ pub struct HMONITOR__ {
     pub unused: i32,
 }
 pub type HTHUMBNAIL = *mut core::ffi::c_void;
+pub const HTMAXBUTTON: i32 = 9;
 pub type HWINEVENTHOOK = *mut HWINEVENTHOOK__;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -877,51 +866,12 @@ windows_core::imp::interface_hierarchy!(
     windows_core::IUnknown,
     IDCompositionEffect
 );
-impl IDCompositionEffectGroup {
-    pub unsafe fn SetOpacity<P0>(&self, animation: P0) -> windows_core::HRESULT
-    where
-        P0: windows_core::Param<IDCompositionAnimation>,
-    {
-        unsafe {
-            (windows_core::Interface::vtable(self).SetOpacity)(
-                windows_core::Interface::as_raw(self),
-                animation.param().abi(),
-            )
-        }
-    }
-    pub unsafe fn SetOpacity2(&self, opacity: f32) -> windows_core::HRESULT {
-        unsafe {
-            (windows_core::Interface::vtable(self).SetOpacity2)(
-                windows_core::Interface::as_raw(self),
-                opacity,
-            )
-        }
-    }
-    pub unsafe fn SetTransform3D<P0>(&self, transform3d: P0) -> windows_core::HRESULT
-    where
-        P0: windows_core::Param<IDCompositionTransform3D>,
-    {
-        unsafe {
-            (windows_core::Interface::vtable(self).SetTransform3D)(
-                windows_core::Interface::as_raw(self),
-                transform3d.param().abi(),
-            )
-        }
-    }
-}
 #[repr(C)]
 pub struct IDCompositionEffectGroup_Vtbl {
     pub base__: IDCompositionEffect_Vtbl,
-    pub SetOpacity: unsafe extern "system" fn(
-        *mut core::ffi::c_void,
-        *mut core::ffi::c_void,
-    ) -> windows_core::HRESULT,
-    pub SetOpacity2:
-        unsafe extern "system" fn(*mut core::ffi::c_void, f32) -> windows_core::HRESULT,
-    pub SetTransform3D: unsafe extern "system" fn(
-        *mut core::ffi::c_void,
-        *mut core::ffi::c_void,
-    ) -> windows_core::HRESULT,
+    SetOpacity: usize,
+    SetOpacity2: usize,
+    SetTransform3D: usize,
 }
 windows_core::imp::define_interface!(
     IDCompositionMatrixTransform,
@@ -2377,6 +2327,7 @@ impl Default for NOTIFYICONDATAW_0 {
     }
 }
 pub type PDWORD = *mut u32;
+pub type PDWORD_PTR = *mut ULONG_PTR;
 pub type PFILETIME = *mut FILETIME;
 pub type PGUITHREADINFO = *mut GUITHREADINFO;
 pub type PHANDLE = *mut *mut core::ffi::c_void;
@@ -2477,13 +2428,13 @@ pub struct SIZE {
     pub cx: LONG,
     pub cy: LONG,
 }
+pub const SMTO_ABORTIFHUNG: i32 = 2;
 pub const SM_CXPADDEDBORDER: i32 = 92;
 pub const SM_CXVIRTUALSCREEN: i32 = 78;
 pub const SM_CYSIZEFRAME: i32 = 33;
 pub const SM_CYVIRTUALSCREEN: i32 = 79;
 pub const SM_XVIRTUALSCREEN: i32 = 76;
 pub const SM_YVIRTUALSCREEN: i32 = 77;
-pub const SRCCOPY: DWORD = 13369376;
 pub const SWP_FRAMECHANGED: i32 = 32;
 pub const SWP_NOACTIVATE: i32 = 16;
 pub const SWP_NOMOVE: i32 = 2;
@@ -2494,8 +2445,8 @@ pub const SW_HIDE: i32 = 0;
 pub const SW_MAXIMIZE: i32 = 3;
 pub const SW_MINIMIZE: i32 = 6;
 pub const SW_RESTORE: i32 = 9;
-pub const SW_SHOWNOACTIVATE: i32 = 4;
 pub const SW_SHOWNORMAL: i32 = 1;
+pub const THREAD_PRIORITY_HIGHEST: i32 = 2;
 pub type TIMERPROC =
     Option<unsafe extern "system" fn(param0: HWND, param1: UINT, param2: UINT_PTR, param3: DWORD)>;
 #[repr(C)]
@@ -2516,7 +2467,7 @@ pub const TokenAppContainerSid: TOKEN_INFORMATION_CLASS = 31;
 pub type UINT = u32;
 pub type UINT_PTR = usize;
 pub type ULONG = u32;
-pub const ULW_OPAQUE: i32 = 4;
+pub type ULONG_PTR = usize;
 pub type USHORT = u16;
 pub type WCHAR = u16;
 #[repr(C)]
@@ -2544,6 +2495,7 @@ pub const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: i32 = 4;
 pub const WINHTTP_FLAG_SECURE: i32 = 8388608;
 pub const WINHTTP_QUERY_FLAG_NUMBER: i32 = 536870912;
 pub const WINHTTP_QUERY_STATUS_CODE: i32 = 19;
+pub const WM_NCHITTEST: i32 = 132;
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct WNDCLASSW {

@@ -110,11 +110,17 @@ impl Glass {
 
     /// Adds the slice of a window that goes from one row to another.
     pub fn add(&mut self, of: HWND, make: SharedVisual, width: i32, from: i32, to: i32) -> Option<()> {
+        self.add_part(of, make, SIZE { cx: width, cy: to - from }, Some(RECT { left: 0, top: from, right: width, bottom: to }))
+    }
+
+    /// Adds a part of a window, or all of it however big it gets, which then always fills the same place.
+    pub fn add_part(&mut self, of: HWND, make: SharedVisual, size: SIZE, part: Option<RECT>) -> Option<()> {
         const ENABLE_3D: u32 = 0x400_0000;
+        let from = if part.is_some() { DWM_TNP_RECTSOURCE } else { 0 };
         let p = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: (DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE) as u32 | ENABLE_3D,
-            rcDestination: RECT { left: 0, top: 0, right: width, bottom: to - from },
-            rcSource: RECT { left: 0, top: from, right: width, bottom: to },
+            dwFlags: (DWM_TNP_RECTDESTINATION | from | DWM_TNP_VISIBLE) as u32 | ENABLE_3D,
+            rcDestination: RECT { left: 0, top: 0, right: size.cx, bottom: size.cy },
+            rcSource: part.unwrap_or_default(),
             fVisible: true.into(),
             ..Default::default()
         };

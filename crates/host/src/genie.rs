@@ -182,6 +182,8 @@ fn run() {
     *QUIET.lock().unwrap() = Some(HashMap::new());
     std::thread::spawn(|| unsafe {
         THREAD.store(GetCurrentThreadId(), Ordering::Release);
+        // It sleeps nearly always, and what it's woken for can't wait for a frame.
+        _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let glass = functions().and_then(|_| Glass::new());
         if glass.is_none() {
             // Windows without what this needs keeps its own animation.
@@ -221,7 +223,7 @@ unsafe extern "system" fn each(window: HWND, _: LPARAM) -> BOOL {
 /// What Windows says of its windows, for this effect and for the other. Hiding a window asks Windows for something, and
 /// while it answers it goes on telling: what it says then waits for the one before to be done.
 pub unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, window: HWND, object: i32, _: i32, _: u32, time: u32) {
-    if object != 0 && event != zoom::EVENT_HELD {
+    if object != 0 && !matches!(event, zoom::EVENT_HELD | zoom::EVENT_LET_GO) {
         return;
     }
     WAITING.with_borrow_mut(|w| {
@@ -239,6 +241,10 @@ pub unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, window: HWND, 
         }
         if event == zoom::EVENT_HELD {
             zoom::held();
+            continue;
+        }
+        if event == zoom::EVENT_LET_GO {
+            zoom::let_go();
             continue;
         }
         if ON.load(Ordering::Acquire) {

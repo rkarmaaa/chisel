@@ -203,7 +203,8 @@ except looking for a new version of Chisel (`update.rs`), which the user can tur
   centered. With a mark for each window the button keeps one background (`is_single`); Windows animates the margin that makes
   room for the second, so nobody else can set it meanwhile.
 - A picture of a window takes a frame or two to show on the glass, and Windows tells of a new size once the screen shows it:
-  a photo taken then is of the wrong moment. What a transition needs is made before (`ready` and `held` in `zoom.rs`).
+  what a transition needs is made before. Once the mouse is down on the button, a live picture already stands in for the
+  window (`held` in `zoom.rs`). A copy of a 4K screen takes 60 to 110 ms, longer than a click.
 - The drawing of the genie effect in the dashboard (`ui/genie.js`) follows the same curve as `genie.rs`: change them together.
 - Windows' animation of a window can't be stopped once it has begun (`DWMWA_TRANSITIONS_FORCEDISABLED` comes too late from
   the event). So it is off beforehand, and on again while the window is minimized and when Chisel leaves.

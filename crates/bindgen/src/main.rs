@@ -162,7 +162,7 @@ const HOST: &[&str] = &[
     "MINMAXINFO", "WS_OVERLAPPEDWINDOW", "SW_MAXIMIZE", "SW_MINIMIZE", "SW_SHOWNORMAL", "SWP_FRAMECHANGED", "SWP_NOMOVE", "SWP_NOSIZE", "SWP_NOZORDER", "DWMWA_USE_IMMERSIVE_DARK_MODE",
     // Windows that fill the screen and back
     "IsZoomed", "GetGUIThreadInfo", "GUITHREADINFO", "IDCompositionRectangleClip", "GetDpiForWindow",
-    "IDCompositionEffectGroup", "GetDC", "ReleaseDC", "BitBlt", "SRCCOPY", "CreateCompatibleBitmap", "SelectObject", "UpdateLayeredWindow", "ULW_OPAQUE", "DWMWA_CLOAK", "SW_SHOWNOACTIVATE",
+    "SendMessageTimeoutW", "SMTO_ABORTIFHUNG", "WM_NCHITTEST", "HTMAXBUTTON", "SetThreadPriority", "GetCurrentThread", "THREAD_PRIORITY_HIGHEST",
     // The bin
     "PrivateExtractIconsW", "GetIconInfo", "ICONINFO", "DestroyIcon",
     "SHChangeNotifyRegister", "SHChangeNotifyEntry", "GetWindowRect", "SHChangeNotifyDeregister", "SHParseDisplayName", "SHEmptyRecycleBinW", "SHQueryRecycleBinW", "SHQUERYRBINFO", "MF_GRAYED",

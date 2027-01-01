@@ -1,10 +1,11 @@
 //! The change between a window and the whole screen: the window grows or shrinks into its new place instead of jumping.
 //!
 //! By the time anybody hears of it the window has its new size, and the screen shows it. So everything is made ready before:
-//! a live picture of the window in front, and a photo as soon as the mouse goes down on the title bar of one that is big.
-//! A window that grows uncovers its picture, as if it were being pulled. One that shrinks goes from the photo to the
-//! picture. Only the window in front is listened to: where all the others are doesn't matter, and hearing of every window
-//! that moves would keep the processor busy.
+//! a live picture of the window in front, which takes its place as soon as the mouse goes down on the button that makes it
+//! bigger or smaller. Nobody can tell them apart, and what the window does then happens out of sight. A copy of the screen
+//! would take longer than a click. One that grows uncovers its picture, as if it were being pulled; one that shrinks takes
+//! its picture along. Only the window in front is listened to: where all the others are doesn't matter, and hearing of
+//! every window that moves would keep the processor busy.
 
 use chisel_core::say;
 use crate::away::Away;
@@ -15,7 +16,6 @@ use crate::{genie, update};
 use serde_json::json;
 use std::cell::RefCell;
 use std::time::Instant;
-use windows_core::{BOOL, PCWSTR, w};
 
 /// Milliseconds it takes, unless the person chose otherwise, and what can be chosen.
 const LONG: u64 = 280;
@@ -23,12 +23,15 @@ const LENGTHS: std::ops::RangeInclusive<u64> = 80..=800;
 pub const EVENT_PLACED: u32 = 0x800B;
 /// The mouse went down in a window, which wants to hear of it until it goes up.
 pub const EVENT_HELD: u32 = 8;
-/// Milliseconds a photo is kept: it's as big as the screen.
+pub const EVENT_LET_GO: u32 = 9;
+/// Milliseconds the picture stands in for a window while the mouse is held down.
 const KEPT: u32 = 1500;
+/// And how long the window has to change once it's let go.
+const PATIENCE: u32 = 200;
 /// The corners Windows 11 gives a window, at a scale of 100%.
 const CORNERS: f32 = 8.0;
 /// An event older than this tells of something the person has already seen.
-const LATE: u32 = 80;
+const LATE: u32 = 150;
 
 pub fn is_on() -> bool {
     update::recall("zoom") == true
@@ -60,14 +63,15 @@ enum Size {
 /// The window in front, as it was seen last.
 struct Front {
     window: HWND,
-    hooks: [HWINEVENTHOOK; 2],
+    hooks: [HWINEVENTHOOK; 3],
     size: Option<Size>,
     at: RECT,
     /// What hides it.
     away: Option<Away>,
     /// Its picture, which takes a frame or two to show when it's made on the spot.
     ready: Option<Shot>,
-    photo: Option<(Shot, Photo, Instant)>,
+    /// Since when the picture is in its place.
+    covered: Option<Instant>,
 }
 
 impl Drop for Front {
@@ -92,15 +96,15 @@ pub fn look_at(window: HWND) {
     let front = (can_grow && !is_excluded(window)).then(|| unsafe {
         let mut process = 0;
         let thread = GetWindowThreadProcessId(window, &mut process);
-        let hooks = [EVENT_PLACED, EVENT_HELD].map(|e| SetWinEventHook(e, e, std::ptr::null_mut(), Some(genie::heard), process, thread, 0));
-        Front { window, hooks, size: size_of_window(window), at: frame_of(window).unwrap_or_default(), away: Away::ready(window), ready: Shot::ready(window), photo: None }
+        let hooks = [EVENT_PLACED, EVENT_HELD, EVENT_LET_GO].map(|e| SetWinEventHook(e, e, std::ptr::null_mut(), Some(genie::heard), process, thread, 0));
+        Front { window, hooks, size: size_of_window(window), at: frame_of(window).unwrap_or_default(), away: Away::ready(window), ready: Shot::ready(window), covered: None }
     });
+    give_back(0);
     FRONT.set(front);
 }
 
-/// The mouse went down in the window in front. On the title bar of a big one, it may be about to shrink.
+/// The mouse went down in the window in front.
 pub fn held() {
-    const TITLE: i32 = 48;
     FRONT.with_borrow_mut(|front| {
         let Some(front) = front.as_mut() else { return };
         if front.ready.is_none() {
@@ -108,37 +112,87 @@ pub fn held() {
         }
         let mut mouse = POINT::default();
         unsafe { _ = GetCursorPos(&mut mouse) };
-        let title = front.at.top + TITLE * unsafe { GetDpiForWindow(front.window) } as i32 / 96;
-        let big = matches!(front.size, Some(Size::Maximized | Size::Full));
-        if !big || front.photo.is_some() || !(front.at.left..front.at.right).contains(&mouse.x) || !(front.at.top..title).contains(&mouse.y) || !is_wanted() {
+        if front.covered.is_some() || !is_wanted() || !is_on_button(front.window, mouse) {
             return;
         }
-        front.photo = (|| {
-            let photo = Photo::take(&front.at)?;
-            let (make, _) = functions()?;
-            let shot = GLASS.with_borrow_mut(|g| Shot::aside(g.as_mut()?, photo.window, make, photo.size))?;
-            Some((shot, photo, Instant::now()))
-        })();
-        unsafe { _ = SetTimer(std::ptr::null_mut(), 0, KEPT, Some(forget)) };
+        let (Some(away), Some(ready)) = (&front.away, &front.ready) else { return };
+        GLASS.with_borrow_mut(|glass| {
+            let Some(glass) = glass else { return };
+            let desk = desk();
+            let at = place(&desk, front.at);
+            ready.put(&at, by(&at, ready.size));
+            unsafe {
+                _ = glass.root.AddVisual(&ready.slice.visual, false, None);
+                _ = glass.device.Commit();
+            }
+            glass.show(&desk);
+            for _ in 0..WAIT {
+                unsafe { _ = DwmFlush() };
+            }
+            away.hide();
+            front.covered = Some(Instant::now());
+        });
+        unsafe { _ = SetTimer(std::ptr::null_mut(), 0, KEPT, Some(tired)) };
     });
 }
 
-/// The photo wasn't needed. While the window is on its way, it's asked again later.
-unsafe extern "system" fn forget(_: HWND, _: u32, timer: usize, _: u32) {
-    let done = FRONT.with(|f| f.try_borrow_mut().is_ok_and(|mut f| {
-        let Some(front) = f.as_mut() else { return true };
-        let old = front.photo.as_ref().is_none_or(|(.., taken)| taken.elapsed().as_millis() as u32 + 100 >= KEPT);
-        if old {
-            front.photo = None;
+/// The mouse went up again. If nothing comes of it, the window takes its place back.
+pub fn let_go() {
+    if FRONT.with_borrow(|f| f.as_ref().is_some_and(|f| f.covered.is_some())) {
+        unsafe { _ = SetTimer(std::ptr::null_mut(), 0, PATIENCE, Some(uncover)) };
+    }
+}
+
+/// Whether the mouse is on the button that makes a window bigger or smaller.
+fn is_on_button(window: HWND, mouse: POINT) -> bool {
+    let at = (mouse.y as u32) << 16 | mouse.x as u32 & 0xFFFF;
+    let mut part = 0;
+    let answered = unsafe { SendMessageTimeoutW(window, WM_NCHITTEST as u32, 0, at as i32 as isize, SMTO_ABORTIFHUNG as u32, 50, &mut part) };
+    answered != 0 && part == HTMAXBUTTON as usize
+}
+
+/// Puts the window back in place of its picture, if it's been away for `long` enough. False while it's on its way, when it
+/// has to be asked again.
+fn give_back(long: u32) -> bool {
+    FRONT.with(|f| {
+        let Ok(mut front) = f.try_borrow_mut() else { return false };
+        let Some(front) = front.as_mut() else { return true };
+        if front.covered.is_none_or(|since| (since.elapsed().as_millis() as u32) < long) {
+            return true;
         }
-        old
-    }));
-    if done {
+        front.covered = None;
+        if let Some(away) = &front.away {
+            away.show();
+        }
+        GLASS.with(|g| {
+            if let Ok(mut glass) = g.try_borrow_mut()
+                && let Some(glass) = glass.as_mut()
+            {
+                unsafe {
+                    _ = DwmFlush();
+                    _ = DwmFlush();
+                }
+                glass.clear();
+            }
+        });
+        true
+    })
+}
+
+unsafe extern "system" fn tired(_: HWND, _: u32, timer: usize, _: u32) {
+    if give_back(KEPT - 200) {
+        unsafe { _ = KillTimer(std::ptr::null_mut(), timer) };
+    }
+}
+
+unsafe extern "system" fn uncover(_: HWND, _: u32, timer: usize, _: u32) {
+    if give_back(0) {
         unsafe { _ = KillTimer(std::ptr::null_mut(), timer) };
     }
 }
 
 pub fn leave() {
+    give_back(0);
     FRONT.set(None);
 }
 
@@ -170,7 +224,7 @@ pub fn placed(window: HWND, time: u32) {
             && before != now
             && unsafe { GetTickCount() }.wrapping_sub(time) < LATE
             && !is_dragged(window)
-            && !is_cloaked(window)
+            && (front.covered.is_some() || !is_cloaked(window))
             && is_wanted()
         {
             GLASS.with_borrow_mut(|glass| {
@@ -188,6 +242,14 @@ pub fn placed(window: HWND, time: u32) {
                     glass.clear();
                 }
             });
+        }
+        // It changed, but not in a way that is shown: it mustn't stay out of sight.
+        if front.covered.is_some() && front.size != size {
+            front.covered = None;
+            if let Some(away) = &front.away {
+                away.show();
+            }
+            GLASS.with_borrow_mut(|glass| glass.as_mut().map(Glass::clear));
         }
         let old = (front.size, front.at);
         front.size = size_of_window(window);
@@ -211,59 +273,17 @@ fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3) * (1.0 + 3.0 * t)
 }
 
-/// How much of the photo there is left. By the time it goes, the picture beneath is almost as big as the window will be.
-fn fade(t: f32) -> f32 {
-    let t = ((t - 0.3) / 0.45).clamp(0.0, 1.0);
-    1.0 - t * t * (3.0 - 2.0 * t)
-}
-
 fn between(a: &[f32; 4], b: &[f32; 4], t: f32) -> [f32; 4] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 
-/// What the screen shows of a window, as a window of ours that nobody sees and the glass has a picture of.
-struct Photo {
-    window: HWND,
-    size: SIZE,
-}
+/// The frames a new picture takes to show.
+const WAIT: u32 = 2;
 
-impl Drop for Photo {
-    fn drop(&mut self) {
-        unsafe { _ = DestroyWindow(self.window) };
-    }
-}
-
-impl Photo {
-    fn take(at: &RECT) -> Option<Self> {
-        let size = SIZE { cx: at.right - at.left, cy: at.bottom - at.top };
-        if size.cx <= 0 || size.cy <= 0 {
-            return None;
-        }
-        unsafe {
-            let none: HWND = std::ptr::null_mut();
-            let screen = GetDC(none);
-            let page = CreateCompatibleDC(screen);
-            let paper = CreateCompatibleBitmap(screen, size.cx, size.cy);
-            let before = SelectObject(page, paper.cast());
-            let taken = BitBlt(page, 0, 0, size.cx, size.cy, screen, at.left, at.top, SRCCOPY).as_bool();
-            let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
-            let window = CreateWindowExW(style as u32, w!("Static"), PCWSTR::null(), WS_POPUP, at.left, at.top, size.cx, size.cy, none, none.cast(), none.cast(), none.cast());
-            let photo = Self { window, size };
-            let (to, from) = (POINT { x: at.left, y: at.top }, POINT::default());
-            let shown = taken && UpdateLayeredWindow(window, screen, &to, &size, page, &from, 0, std::ptr::null(), ULW_OPAQUE as u32).as_bool();
-            SelectObject(page, before);
-            _ = DeleteObject(paper.cast());
-            _ = DeleteDC(page);
-            _ = ReleaseDC(none, screen);
-            if !shown {
-                return None;
-            }
-            let on = BOOL::from(true);
-            DwmSetWindowAttribute(window, DWMWA_CLOAK as u32, (&raw const on).cast(), 4).ok().ok()?;
-            _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-            Some(photo)
-        }
-    }
+/// A place counted from the corner of the glass.
+fn place(desk: &[i32; 4], r: RECT) -> [f32; 4] {
+    let r = shift(desk, r);
+    [r.left, r.top, r.right, r.bottom].map(|n| n as f32)
 }
 
 /// A picture for the glass, with its own size.
@@ -279,18 +299,22 @@ impl Shot {
     }
 
     /// Made, but not on the glass yet.
-    fn aside(glass: &mut Glass, window: HWND, make: SharedVisual, size: SIZE) -> Option<Self> {
-        let shot = Self::of(glass, window, make, size)?;
-        unsafe {
-            _ = glass.root.RemoveVisual(&shot.slice.visual);
-            _ = glass.device.Commit();
-        }
-        Some(shot)
-    }
-
     fn ready(window: HWND) -> Option<Self> {
         let (make, source) = functions()?;
-        GLASS.with(|g| Self::aside(g.try_borrow_mut().ok()?.as_mut()?, window, make, size_by(source, window)?))
+        let size = size_by(source, window)?;
+        // Of one that will shrink, the whole window whatever its size: it fills the same place from the first moment.
+        let part = (size_of_window(window) == Some(Size::Normal)).then_some(RECT { left: 0, top: 0, right: size.cx, bottom: size.cy });
+        GLASS.with(|g| {
+            let mut glass = g.try_borrow_mut().ok()?;
+            let glass = glass.as_mut()?;
+            glass.add_part(window, make, size, part)?;
+            let slice = glass.slices.pop()?;
+            unsafe {
+                _ = glass.root.RemoveVisual(&slice.visual);
+                _ = glass.device.Commit();
+            }
+            Some(Self { slice, size })
+        })
     }
 
     fn put(&self, at: &[f32; 4], (x, y): (f32, f32)) {
@@ -309,19 +333,13 @@ fn by(place: &[f32; 4], size: SIZE) -> (f32, f32) {
 }
 
 fn play(glass: &mut Glass, front: &mut Front, mut size: Size) -> Option<()> {
-    /// The frames a new picture takes to show.
-    const WAIT: u32 = 2;
     let away = front.away.as_ref()?;
     let window = front.window;
     let (make, source) = functions()?;
     let desk = desk();
-    let place = |r: RECT| {
-        let r = shift(&desk, r);
-        [r.left, r.top, r.right, r.bottom].map(|n| n as f32)
-    };
     let corners = |s: Size| if s == Size::Normal { CORNERS * unsafe { GetDpiForWindow(window) } as f32 / 96.0 } else { 0.0 };
-    let (mut from, mut round) = (place(front.at), corners(front.size?));
-    let (first, mut to) = (from, place(frame_of(window)?));
+    let (mut from, mut round) = (place(&desk, front.at), corners(front.size?));
+    let (first, mut to) = (from, place(&desk, frame_of(window)?));
     let wide = |r: &[f32; 4]| r[2] - r[0];
     let clip = unsafe { glass.device.CreateRectangleClip() }.ok()?;
     unsafe { glass.root.SetClip(&clip) }.ok().ok()?;
@@ -340,41 +358,31 @@ fn play(glass: &mut Glass, front: &mut Front, mut size: Size) -> Option<()> {
         _ = clip.SetBottomRightRadiusY2(edge);
     };
 
+    let covered = front.covered.take().is_some();
     let mut live = vec![];
     let is_ready = front.ready.is_some();
     if let Some(shot) = front.ready.take() {
-        unsafe { _ = glass.root.AddVisual(&shot.slice.visual, false, None) };
+        if !covered {
+            unsafe { _ = glass.root.AddVisual(&shot.slice.visual, false, None) };
+        }
         live.push(shot);
     } else {
         live.push(Shot::of(glass, window, make, size_by(source, window)?)?);
-    }
-    let photo = front.photo.take().filter(|_| wide(&to) < wide(&from));
-    let group = unsafe { glass.device.CreateEffectGroup() }.ok()?;
-    if let Some((shot, ..)) = &photo {
-        unsafe {
-            _ = group.SetTransform3D(&shot.slice.matrix);
-            _ = group.SetOpacity2(1.0);
-            _ = shot.slice.visual.SetEffect(&group);
-            _ = glass.root.AddVisual(&shot.slice.visual, false, None);
-        }
     }
     // While it grows each picture keeps its scale, and the edge of the window uncovers it. Smaller than its place it
     // would leave a part of it empty, so it's stretched.
     let draw = |live: &[Shot], at: &[f32; 4], to: &[f32; 4], now: SIZE| {
         for shot in live {
             let whole = if (shot.size.cx, shot.size.cy) == (now.cx, now.cy) { to } else { &first };
-            let scale = if wide(to) >= wide(&first) { by(whole, shot.size) } else { by(at, now) };
+            let scale = if wide(to) >= wide(&first) { by(whole, shot.size) } else { by(at, shot.size) };
             shot.put(at, scale);
-        }
-        if let Some((shot, photo, _)) = &photo {
-            shot.put(at, by(&first, photo.size));
         }
     };
     draw(&live, &from, &to, size_by(source, window)?);
     cut(&from, round);
     unsafe { _ = glass.device.Commit() };
     glass.show(&desk);
-    if !is_ready {
+    if !is_ready && !covered {
         for _ in 0..WAIT {
             unsafe { _ = DwmFlush() };
         }
@@ -383,8 +391,7 @@ fn play(glass: &mut Glass, front: &mut Front, mut size: Size) -> Option<()> {
     unsafe { _ = DwmFlush() };
 
     let long = long() as f32 / 1000.0;
-    let began = Instant::now();
-    let mut start = began;
+    let mut start = Instant::now();
     let mut fresh = 0;
     while goes_on() && unsafe { IsWindow(window) }.as_bool() {
         // Some programs take their new size in more than one step. The picture before stays until the new one shows.
@@ -392,12 +399,6 @@ fn play(glass: &mut Glass, front: &mut Front, mut size: Size) -> Option<()> {
         if live.last().is_some_and(|l| (now.cx, now.cy) != (l.size.cx, l.size.cy)) {
             live.push(Shot::of(glass, window, make, now)?);
             fresh = 0;
-            if let Some((shot, ..)) = &photo {
-                unsafe {
-                    _ = glass.root.RemoveVisual(&shot.slice.visual);
-                    _ = glass.root.AddVisual(&shot.slice.visual, false, None);
-                }
-            }
         } else if live.len() > 1 && fresh > WAIT {
             for gone in live.drain(..live.len() - 1) {
                 unsafe { _ = glass.root.RemoveVisual(&gone.slice.visual) };
@@ -405,7 +406,7 @@ fn play(glass: &mut Glass, front: &mut Front, mut size: Size) -> Option<()> {
         }
         fresh += 1;
         let time = start.elapsed().as_secs_f32() / long;
-        to = place(frame_of(window)?);
+        to = place(&desk, frame_of(window)?);
         let at = between(&from, &to, ease(time));
         let edge = round + (corners(size) - round) * ease(time);
         // Changed again meanwhile: from where it is now.
@@ -420,7 +421,6 @@ fn play(glass: &mut Glass, front: &mut Front, mut size: Size) -> Option<()> {
         draw(&live, &at, &to, now);
         cut(&at, edge);
         unsafe {
-            _ = group.SetOpacity2(fade(began.elapsed().as_secs_f32() / long));
             _ = glass.device.Commit();
             _ = DwmFlush();
         }
@@ -450,6 +450,5 @@ mod tests {
         // At 60 frames a second no step is longer than an eighth of the way.
         let frames = (LONG as f32 / 1000.0 * 60.0) as usize;
         assert!((0..frames).all(|i| ease((i + 1) as f32 / frames as f32) - ease(i as f32 / frames as f32) < 0.125));
-        assert!(fade(0.1) == 1.0 && fade(0.8) == 0.0);
     }
 }
