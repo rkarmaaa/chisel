@@ -1555,8 +1555,21 @@ impl State {
         QUEUE.with(|q| q.borrow_mut().clear());
     }
 
+    /// Windows can tell of an element and yet not find it by its handle, as with the parts of the Start button after 0.5.0 has
+    /// run. Asking for the handle, with the element taken from its panel, makes Windows find it again.
+    fn recognize(&self) {
+        let lost = |h: Handle| unsafe { self.diag.GetIInspectableFromHandle(h) }.is_err();
+        let parents: BTreeSet<_> = self.nodes.iter().filter(|(h, _)| lost(**h)).map(|(_, n)| n.parent).collect();
+        for children in parents.into_iter().filter_map(|p| self.element::<Panel>(p)?.Children().ok()) {
+            for e in (0..children.Size().unwrap_or(0)).filter_map(|i| children.GetAt(i).ok()?.cast::<IInspectable>().ok()) {
+                _ = unsafe { self.diag.GetHandleFromIInspectable(&e) };
+            }
+        }
+    }
+
     /// Forgets what a new connection told of but is gone: it goes by a list from just before the style was taken off.
     pub fn prune(&mut self) {
+        self.recognize();
         let gone = |h: &Handle| {
             let panel = self.element::<Panel>(self.nodes.get(h)?.parent)?;
             let e = self.element::<UIElement>(*h)?;
