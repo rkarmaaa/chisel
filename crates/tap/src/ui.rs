@@ -3,6 +3,7 @@
 use crate::bindings::*;
 use crate::engine::{self, State};
 use crate::guard;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use windows_core::{PCWSTR, w};
 
@@ -11,6 +12,8 @@ const WM_SETTLE: u32 = 0x8000 + 2;
 const WM_TIMER: u32 = 0x113;
 const WAKE_TIMER: usize = 1;
 const PICK_TIMER: usize = 2;
+const BRING_TIMER: usize = 3;
+const ROOM_TIMER: usize = 4;
 const HWND_MESSAGE: isize = -3;
 
 type Task = Box<dyn FnOnce(&mut State) + Send>;
@@ -121,6 +124,59 @@ pub fn watch_picking(on: bool) {
     }
 }
 
+/// Looks at the room around a hidden bar once Windows is done with it.
+pub fn room_later() {
+    unsafe { _ = SetTimer(WINDOW.load(Ordering::Acquire) as HWND, ROOM_TIMER, 400, None) };
+}
+
+/// Where the window of the hidden icons is to go.
+struct Bring {
+    middle: i32,
+    room: [i32; 4],
+    dpi: u32,
+    /// How many times to look for it still.
+    left: u32,
+}
+static BRING: Mutex<Option<Bring>> = Mutex::new(None);
+
+/// Moves the window of the hidden icons, which Windows opens on the main monitor, once it is there.
+pub fn bring_hidden_icons(middle: i32, room: [i32; 4], dpi: u32) {
+    *BRING.lock().unwrap() = Some(Bring { middle, room, dpi, left: 40 });
+    unsafe { _ = SetTimer(WINDOW.load(Ordering::Acquire) as HWND, BRING_TIMER, 15, None) };
+}
+
+fn keep_bringing() {
+    const GAP: i32 = 12;
+    const NO_ORDER_NO_FOCUS: u32 = 4 | 0x10;
+    let mut bring = BRING.lock().unwrap();
+    let left = bring.as_mut().map_or(0, |b| {
+        b.left -= 1;
+        b.left
+    });
+    unsafe {
+        let window = FindWindowW(w!("TopLevelWindowForOverflowXamlIsland"), PCWSTR::null());
+        if let Some(Bring { middle, room, dpi, .. }) = *bring
+            && !window.is_null()
+            && IsWindowVisible(window).as_bool()
+        {
+            let mut r = RECT::default();
+            _ = GetWindowRect(window, &mut r);
+            // What is in it is drawn at the scale of its new monitor, and the window itself stays as it was.
+            let now = GetDpiForWindow(window).max(1);
+            let [width, height] = [r.right - r.left, r.bottom - r.top].map(|n| n * dpi as i32 / now as i32);
+            let x = (middle - width / 2).clamp(room[0], (room[2] - width).max(room[0]));
+            let y = room[3] - height - GAP;
+            if (r.left, r.top) != (x, y) {
+                _ = SetWindowPos(window, std::ptr::null_mut(), x, y, width, height, NO_ORDER_NO_FOCUS);
+            }
+        }
+        if left == 0 {
+            *bring = None;
+            _ = KillTimer(WINDOW.load(Ordering::Acquire) as HWND, BRING_TIMER);
+        }
+    }
+}
+
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match message {
         WM_TASK => {
@@ -136,6 +192,15 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             guard((), || engine::with_state(State::keep_picking));
             0
         }
+        WM_TIMER if w == BRING_TIMER => {
+            guard((), keep_bringing);
+            0
+        }
+        WM_TIMER if w == ROOM_TIMER => {
+            unsafe { _ = KillTimer(hwnd, w) };
+            guard((), || engine::with_state(|s| s.keep_room()));
+            0
+        }
         WM_TIMER => {
             unsafe { _ = KillTimer(hwnd, w) };
             guard((), || {
@@ -148,25 +213,5 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, message, w, l) },
-    }
-}
-
-/// Where on the screen a window goes when it is minimized: left, top, right, bottom. Windows itself asks the taskbar this
-/// way.
-pub fn button_of(window: isize) -> Option<[i32; 4]> {
-    #[repr(C)]
-    struct Info {
-        window: isize,
-        at: [i16; 8],
-    }
-    const HSHELL_GETMINRECT: usize = 5;
-    unsafe {
-        let inside = |of, class| FindWindowExW(of, std::ptr::null_mut(), class, PCWSTR::null());
-        let list = inside(inside(FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()), w!("ReBarWindow32")), w!("MSTaskSwWClass"));
-        let mut info = Info { window, at: [0; 8] };
-        let mut answer = 0;
-        SendMessageTimeoutW(list, RegisterWindowMessageW(w!("SHELLHOOK")), HSHELL_GETMINRECT, &raw mut info as isize, 2, 100, &mut answer);
-        let [left, top, right, bottom, ..] = info.at.map(i32::from);
-        (answer != 0 && right > left).then_some([left, top, right, bottom])
     }
 }

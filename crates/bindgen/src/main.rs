@@ -94,7 +94,23 @@ const TAP: &[&str] = &[
     "Windows.Foundation.PropertyValue",
     "Windows.Storage.Streams.InMemoryRandomAccessStream",
     "Windows.Storage.Streams.DataWriter",
+    // Icons that grow under the pointer, the bin and the second arrow
+    "Windows.UI.Composition.CompositionPropertySet",
+    "Windows.UI.Composition.CompositionAnimation",
+    "Windows.UI.Composition.ExpressionAnimation",
+    "Windows.UI.Composition.KeyFrameAnimation",
+    "Windows.UI.Composition.ScalarKeyFrameAnimation",
+    "Windows.UI.Xaml.Automation.Peers.AutomationPeer",
+    "Windows.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer",
+    "Windows.UI.Xaml.Automation.Provider.IInvokeProvider",
+    "Windows.UI.Xaml.Controls.ToolTipService",
+    "Windows.UI.Xaml.Controls.Primitives.LayoutInformation",
+    "Windows.UI.Xaml.ElementTheme",
+    "Windows.UI.Xaml.IFrameworkElement6",
+    "Windows.UI.Xaml.Input.TappedRoutedEventArgs",
+    "Windows.UI.Xaml.Input.RightTappedRoutedEventArgs",
     // Threads and windows
+    "AllowSetForegroundWindow", "GetAncestor", "GetClassNameW", "MonitorFromWindow", "GetMonitorInfoW", "CallWindowProcW", "GetWindowLongPtrW", "GWLP_WNDPROC", "WINDOWPOS", "SystemParametersInfoW",
     "CoInitializeEx", "CoTaskMemFree", "SysFreeString",
     "GetModuleHandleExW", "GetModuleFileNameW", "GetCurrentThreadId", "GetCurrentProcessId",
     "RegisterClassExW", "CreateWindowExW", "DefWindowProcW", "DestroyWindow", "PostMessageW", "SendMessageTimeoutW",
@@ -110,6 +126,8 @@ const TAP: &[&str] = &[
 const CORE: &[&str] = &[
     "CreateNamedPipeW", "ConnectNamedPipe", "CreateFileW", "ReadFile", "WriteFile", "CloseHandle",
     "CreateEventW", "GetOverlappedResult", "GetLastError",
+    // Monitors
+    "EnumDisplayMonitors", "GetMonitorInfoW", "MONITORINFOEXW", "EnumDisplayDevicesW",
     "ERROR_PIPE_CONNECTED", "ERROR_IO_PENDING", "ERROR_PIPE_BUSY",
 ];
 
@@ -136,6 +154,18 @@ const HOST: &[&str] = &[
     "DwmUnregisterThumbnail", "HTHUMBNAIL", "DWM_THUMBNAIL_PROPERTIES",
     "DCompositionCreateDevice2", "IDCompositionDevice2", "IDCompositionDesktopDevice", "IDCompositionVisual", "IDCompositionTarget", "IDCompositionVisual2", "IDCompositionMatrixTransform3D", "DCOMPOSITION_BORDER_MODE_HARD",
     "DWM_TNP_RECTDESTINATION", "DWM_TNP_RECTSOURCE", "DWM_TNP_OPACITY", "DWM_TNP_VISIBLE",
+    // Opening windows with it, and the programs that are left alone
+    "CoCreateInstance", "GetForegroundWindow", "GetWindow", "GW_OWNER", "GetWindowTextW", "GetClassNameW", "DWMWA_CLOAKED", "RegOpenKeyExW", "RegEnumKeyExW", "RegCloseKey",
+    "GetFileVersionInfoSizeW", "GetFileVersionInfoW", "VerQueryValueW", "FindWindowW", "SW_RESTORE", "MonitorFromWindow",
+    // The window of the editor
+    "LoadCursorW", "CreateSolidBrush", "TranslateMessage", "PostQuitMessage", "GetClientRect", "GetDpiForSystem", "GetSystemMetricsForDpi", "SM_CYSIZEFRAME", "SM_CXPADDEDBORDER",
+    "MINMAXINFO", "WS_OVERLAPPEDWINDOW", "SW_MAXIMIZE", "SW_MINIMIZE", "SW_SHOWNORMAL", "SWP_FRAMECHANGED", "SWP_NOMOVE", "SWP_NOSIZE", "SWP_NOZORDER", "DWMWA_USE_IMMERSIVE_DARK_MODE",
+    // Windows that fill the screen and back
+    "IsZoomed", "GetGUIThreadInfo", "GUITHREADINFO", "IDCompositionRectangleClip", "GetDpiForWindow",
+    "IDCompositionEffectGroup", "GetDC", "ReleaseDC", "BitBlt", "SRCCOPY", "CreateCompatibleBitmap", "SelectObject", "UpdateLayeredWindow", "ULW_OPAQUE", "DWMWA_CLOAK", "SW_SHOWNOACTIVATE",
+    // The bin
+    "PrivateExtractIconsW", "GetIconInfo", "ICONINFO", "DestroyIcon",
+    "SHChangeNotifyRegister", "SHChangeNotifyEntry", "GetWindowRect", "SHChangeNotifyDeregister", "SHParseDisplayName", "SHEmptyRecycleBinW", "SHQueryRecycleBinW", "SHQUERYRBINFO", "MF_GRAYED",
     // Updates
     "WinHttpOpen", "WinHttpConnect", "WinHttpOpenRequest", "WinHttpSendRequest", "WinHttpReceiveResponse", "WinHttpQueryHeaders",
     "WinHttpReadData", "WinHttpCloseHandle", "WinHttpSetTimeouts", "WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY", "WINHTTP_FLAG_SECURE",

@@ -1,8 +1,10 @@
 //! The element tree and the style engine. Everything here runs on the taskbar's thread.
 
+use chisel_core::{lang, say};
 use crate::bindings::*;
 use crate::{E_FAIL, S_OK, Shared, guard, paint, scene, server, ui};
 use crate::picker::{self, Picker};
+use crate::extras::Extras;
 use crate::search::{Field, OWN_FIELD, field_like};
 use chisel_core::css::{self, Decl, Sheet, short_type};
 use chisel_core::map::{self, Prop, Value};
@@ -59,6 +61,9 @@ const MARK: &str = "RunningIndicator";
 /// What ours are really called, with a number after it.
 const OWN_MARK: &str = "ChiselMark";
 const OWN_ROW: &str = "ChiselRow";
+/// The picture in place of an icon that is an animation, such as the one of Start, which can't show any other.
+const OWN_ICON: &str = "ChiselStill";
+const ICON: &str = "Icon";
 /// The background of the second window, behind the one of the button.
 const SECOND: &str = "MultiWindowElement";
 /// It takes the place of the mark while an app shows how far it is.
@@ -205,6 +210,8 @@ struct Marks {
     count: usize,
     gap: f64,
     _watch: Vec<Listener>,
+    /// Hears of the background of the button getting narrower, to make room for a second one.
+    _sized: Option<EventRevoker>,
 }
 
 /// Hears of the changes of one property, until it is dropped.
@@ -234,7 +241,7 @@ struct Held {
 }
 
 /// Takes an element of ours away from where it was put.
-fn remove_from(panel: &Panel, e: &UIElement) {
+pub fn remove_from(panel: &Panel, e: &UIElement) {
     let mut at = 0;
     if let Ok(children) = panel.Children()
         && children.IndexOf(e, &mut at).unwrap_or(false)
@@ -358,6 +365,8 @@ pub struct State {
     plates: HashMap<Handle, Plate>,
     /// By the mark of Windows'.
     marks: HashMap<Handle, Marks>,
+    /// The pictures in place of an animation, by the animation, each with what holds it.
+    stills: HashMap<Handle, (Panel, UIElement)>,
     /// Buttons whose name says how many windows there are, by their mark.
     counted: HashMap<Handle, Listener>,
     /// Elements of ours that have lost the one they belong to. They go once XAML is done with it.
@@ -387,6 +396,7 @@ pub struct State {
     within: bool,
     /// For the names of our marks, which have to be all different.
     named: usize,
+    pub extras: Extras,
     /// Problems found while applying, by line.
     problems: BTreeSet<(usize, String)>,
 }
@@ -462,6 +472,7 @@ impl State {
             plates: HashMap::new(),
             held: HashMap::new(),
             marks: HashMap::new(),
+            stills: HashMap::new(),
             counted: HashMap::new(),
             leaving: vec![],
             followers: HashMap::new(),
@@ -478,24 +489,30 @@ impl State {
             settling: false,
             within: false,
             named: 0,
+            extras: Extras::default(),
             problems: BTreeSet::new(),
         }
     }
 
     // ---- Tree -------------------------------------------------------------------------
 
-    fn drain(&mut self) {
+    pub fn drain(&mut self) {
         self.folders = None;
         while let Some(c) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
             match c {
-                Change::Add { handle, parent, index, ty, mut name } => {
+                Change::Add { handle, parent, index, mut ty, mut name } => {
                     // Two elements of XAML can't share a name, but for the style each mark is the mark of an app.
                     if name.starts_with(OWN_MARK) {
                         name = MARK.into();
                     } else if name.starts_with(OWN_ROW) {
                         name = MARKS.into();
+                    } else if name.starts_with(OWN_ICON) {
+                        name = ICON.into();
                     } else if name == OWN_FIELD && self.start_menu {
                         name = FIELD.into();
+                    } else if Extras::is_bin(&name) {
+                        // What is said of all the apps goes for the bin too.
+                        ty = "Taskbar.TaskListButton".into();
                     }
                     if let Some(p) = self.nodes.get_mut(&parent) {
                         p.children.retain(|c| *c != handle);
@@ -552,6 +569,7 @@ impl State {
         self.held.retain(|(h, _), _| *h != handle);
         self.counted.remove(&handle);
         self.leaving.extend(self.marks.remove(&handle).map(|m| (m.panel, m.holder)));
+        self.leaving.extend(self.stills.remove(&handle));
         if let Some(n) = self.nodes.get(&handle) {
             let name = n.name.clone();
             self.added.remove(if &*name == FIELD { OWN_FIELD } else { &*name });
@@ -596,6 +614,7 @@ impl State {
             }
             self.fit_menu();
         }
+        self.fit_extras();
         server::emit(json!({ "t": "changed" }));
     }
 
@@ -737,9 +756,12 @@ impl State {
         let handle = || m["h"].as_str().and_then(|h| h.parse::<Handle>().ok());
         match m["t"].as_str().unwrap_or("") {
             "css" => {
+                lang::set(m["lang"].as_str().unwrap_or(""));
                 self.search = m["search"].as_bool().unwrap_or(false);
                 self.load(m["text"].as_str().unwrap_or(""), m["start"].as_bool().unwrap_or(false));
+                self.load_extras(&m["extras"]);
             }
+            "bin" => self.load_bin_picture(m["hex"].as_str().unwrap_or("")),
             "tree" => {
                 let roots: Vec<_> = self.roots().into_iter().map(|h| self.describe(h, true)).collect();
                 server::emit(json!({ "t": "tree", "roots": roots }));
@@ -762,8 +784,9 @@ impl State {
                 server::emit(json!({ "t": "scene", "roots": all }));
             }
             "where" => {
-                let window = m["window"].as_i64().unwrap_or(0);
-                server::emit(json!({ "t": "where", "r": ui::button_of(window as isize) }));
+                let window = m["window"].as_i64().unwrap_or(0) as isize;
+                let (at, sure) = self.button_of(window, m["app"].as_str().unwrap_or(""), m["title"].as_str().unwrap_or("")).unzip();
+                server::emit(json!({ "t": "where", "window": window, "r": at, "sure": sure }));
             }
             "pick" => self.pick(m["on"].as_bool().unwrap_or(false)),
             "highlight" => {
@@ -791,7 +814,7 @@ impl State {
         // Windows draws nothing for a picture that isn't there, and doesn't say so.
         for d in self.sheet.rules.iter().flat_map(|r| &r.decls) {
             if let Some(path) = map::local_file(&d.value).filter(|p| !std::path::Path::new(p).is_file()) {
-                self.problems.insert((d.line, format!("Non trovo l'immagine {path}")));
+                self.problems.insert((d.line, say!("I can't find the picture {path}", "Non trovo l'immagine {path}")));
             }
         }
         if !units::sheet_needs_sizes(&self.sheet) {
@@ -954,7 +977,7 @@ impl State {
             }
             self.take_out(name);
             if let Err(e) = self.insert_area(name, row, room) {
-                server::emit(json!({ "t": "error", "message": format!("Non riesco a preparare le fasce del menu Start: {}", e.message()) }));
+                server::emit(json!({ "t": "error", "message": say!("I can't prepare the strips of the Start menu: {}", "Non riesco a preparare le fasce del menu Start: {}"; e.message()) }));
             }
             // What is around looks different now.
             let around = ["AcrylicOverlay", beside].map(|name| self.named(name));
@@ -1450,6 +1473,13 @@ impl State {
         }
     }
 
+    /// Looks at every element again, as something other than the style has changed.
+    pub fn restyle(&mut self) {
+        for h in self.nodes.keys().copied().collect::<Vec<_>>() {
+            self.style(h);
+        }
+    }
+
     /// Puts every element back and forgets the style sheet.
     pub fn reset(&mut self) {
         self.start_menu = false;
@@ -1461,6 +1491,7 @@ impl State {
             self.take_out(name);
         }
         self.stop_picking();
+        self.drop_extras();
         self.sheet = Sheet::default();
         self.brushes.clear();
         self.watches.clear();
@@ -1504,6 +1535,15 @@ impl State {
                 self.watches.insert(control, watch);
             }
         }
+    }
+
+    /// What has no states of its own, as the bin, is told of them: the names are those Windows uses.
+    pub fn say_state(&mut self, control: Handle, name: &str) {
+        if !self.sheet.uses_states() || !self.nodes.contains_key(&control) {
+            return;
+        }
+        self.watches.entry(control).or_insert_with(|| Watch { bar: false, current: vec![String::new(), "NoRunningIndicator".into()], _events: vec![] });
+        self.state_changed(control, 0, name.into());
     }
 
     fn state_changed(&mut self, control: Handle, group: usize, name: String) {
@@ -1611,7 +1651,11 @@ impl State {
         let Some(plate) = self.plate(surface) else { return };
         let (Some(from), Some(to)) = (self.element::<FrameworkElement>(surface), self.element::<FrameworkElement>(plate)) else { return };
         let free = |h| self.applied(h, "Margin").is_none() && self.applied(h, "Width").is_none();
-        if free(surface) && free(plate) {
+        if self.name_of(surface) == "BackgroundElement" && self.is_single(surface) {
+            if free(surface) && free(plate) {
+                _ = to.SetMargin(Thickness::default());
+            }
+        } else if free(surface) && free(plate) {
             _ = (|| {
                 if !from.Width()?.is_nan() {
                     to.SetWidth(from.Width()?)?;
@@ -1817,6 +1861,19 @@ impl State {
             parts.retain(|d| !map::is_inherited(&d.name) || &*node.name == LOADING && d.name == "color");
         }
 
+        if matches!(&*node.name, "" | "BackgroundElement" | SECOND) && short_type(&node.ty) == "Border" && self.is_single(h) {
+            let beneath = self.children(node.parent).iter().copied().find(|c| self.name_of(*c) == SECOND).and_then(|s| self.plate(s));
+            if &*node.name == SECOND || beneath == Some(h) {
+                parts.retain(|d| d.name != "opacity");
+                hidden = Some(Decl { name: "opacity".into(), value: "0".into(), important: true, ..Decl::default() });
+            } else if &*node.name == "BackgroundElement" && self.plate(h).is_none()
+                && let Some(by) = self.widened(h)
+            {
+                usual.push(Decl { name: "scale".into(), value: format!("{by} 1"), ..Decl::default() });
+                usual.push(Decl { name: "transform-origin".into(), value: "0% 50%".into(), ..Decl::default() });
+            }
+        }
+
         let mut out: Vec<Decl> = hidden.into_iter().chain(usual).collect();
         for d in parts {
             css::add(&mut out, d);
@@ -1864,6 +1921,15 @@ impl State {
         }
         if self.name_of(h) == MARK {
             self.fit_marks(h, &mut decls);
+        }
+        if self.name_of(h) == ICON && self.type_of(h) == "AnimatedVisualPlayer" {
+            self.fit_still(h, &mut decls);
+        }
+        if self.name_of(h) == "Icon" && self.extras.grows_icons() && self.ancestors(h).any(|a| self.is_a(a, "TaskListButton")) {
+            // An icon that already grows under the pointer and moves up as well would leave the bar.
+            let moves = |d: &Decl| matches!(&*d.name, "translate" | "scale");
+            decls.retain(|d| !moves(d));
+            decls.extend(self.sheet.cascade(&View(self, h, States::None)).into_iter().filter(|d| moves(d)).cloned());
         }
         let grown = if self.search { None } else { self.grown(h, &mut decls) };
         self.resolve_lengths(h, &mut decls);
@@ -1955,6 +2021,7 @@ impl State {
         {
             remove_from(&m.panel, &m.holder);
             self.drain();
+            ui::post(move |s| s.fit_backgrounds(parent));
         }
         if count_now < 2 {
             return None;
@@ -1995,7 +2062,9 @@ impl State {
         let holder: FrameworkElement = row.cast().ok()?;
         holder.SetName(&format!("{OWN_ROW}{}", self.named)).ok()?;
         _ = from.Margin().and_then(|m| holder.SetMargin(m));
-        _ = from.HorizontalAlignment().and_then(|a| holder.SetHorizontalAlignment(a));
+        // Windows' mark is stretched, which leaves it in the middle because it has a width; a row would start from the left.
+        let middle = |a| if a == HorizontalAlignment::Stretch { HorizontalAlignment::Center } else { a };
+        _ = from.HorizontalAlignment().and_then(|a| holder.SetHorizontalAlignment(middle(a)));
         _ = from.VerticalAlignment().and_then(|a| holder.SetVerticalAlignment(a));
         _ = Grid::GetRow(&from).and_then(|n| Grid::SetRow(&holder, n));
         _ = Grid::GetColumn(&from).and_then(|n| Grid::SetColumn(&holder, n));
@@ -2010,10 +2079,41 @@ impl State {
         let mut at = 0;
         children.IndexOf(&from.cast::<UIElement>().ok()?, &mut at).ok()?.then_some(())?;
         children.InsertAt(at + 1, &holder).ok()?;
-        self.marks.insert(h, Marks { panel, holder, count, gap, _watch: watch.into_iter().flatten().collect() });
+        let refit = move || _ = ui::post(move |s| s.fit_backgrounds(parent));
+        let box_ = self.nodes.get(&parent)?.children.iter().copied().find(|c| self.name_of(*c) == "BackgroundElement");
+        let sized = box_.and_then(|b| self.element::<FrameworkElement>(b)?.SizeChanged(move |_, _| refit()).ok());
+        self.marks.insert(h, Marks { panel, holder, count, gap, _watch: watch.into_iter().flatten().collect(), _sized: sized });
         // XAML has reported the new elements by now.
         self.drain();
+        refit();
         Some(())
+    }
+
+    /// Whether the app of this part of a button shows one mark for each of its windows. They tell already how many there
+    /// are, so the button keeps a single background, as wide as with one window.
+    fn is_single(&self, h: Handle) -> bool {
+        let Some(parent) = self.nodes.get(&h).map(|n| n.parent) else { return false };
+        self.children(parent).iter().any(|c| self.marks.contains_key(c))
+    }
+
+    fn fit_backgrounds(&mut self, parent: Handle) {
+        for c in self.children(parent).to_vec() {
+            if self.is_a(c, "Border") {
+                self.style(c);
+            }
+            if self.name_of(c) == "BackgroundElement" {
+                self.follow(c);
+            }
+        }
+    }
+
+    /// How much wider than now the background of a button is with one window. Windows animates its margin, which nobody
+    /// else can set meanwhile, so where there is no box of ours it's stretched.
+    fn widened(&self, h: Handle) -> Option<f64> {
+        let (e, panel) = (self.element::<FrameworkElement>(h)?, self.element::<FrameworkElement>(self.nodes.get(&h)?.parent)?);
+        let at = e.cast::<UIElement>().ok()?.TransformToVisual(&panel.cast::<UIElement>().ok()?).ok()?.TransformPoint(Point { x: 0.0, y: 0.0 }).ok()?;
+        let (width, whole) = (e.ActualWidth().ok()?, panel.ActualWidth().ok()? - 2.0 * f64::from(at.x));
+        (width > 0.0 && whole > width + 0.5 && whole < width * 1.5).then(|| whole / width)
     }
 
     /// Where the style says nothing, the marks look like the one of Windows, which changes as the app comes to the front.
@@ -2034,6 +2134,56 @@ impl State {
                 _ = e.cast::<Shape>().and_then(|e| e.SetFill(fill.as_ref()));
             }
         }
+        Some(())
+    }
+
+    /// With `icon`, puts a picture where Windows has an animation, and hides that. The picture has the same name, so that
+    /// every rule for the icon is for it too.
+    fn fit_still(&mut self, h: Handle, decls: &mut Vec<Decl>) -> Option<()> {
+        let icon = decls.iter().position(|d| d.name == "icon").map(|i| decls.remove(i)).filter(|d| d.value != "none");
+        // While XAML is at work nothing can be added; the pass that follows does it.
+        if self.within {
+            return None;
+        }
+        let Some(icon) = icon else {
+            let (panel, picture) = self.stills.remove(&h)?;
+            remove_from(&panel, &picture);
+            self.drain();
+            return None;
+        };
+        if !self.stills.contains_key(&h) {
+            self.add_still(h)?;
+        }
+        decls.retain(|d| d.name != "opacity");
+        decls.push(Decl { name: "opacity".into(), value: "0".into(), line: icon.line, important: true });
+        Some(())
+    }
+
+    fn add_still(&mut self, h: Handle) -> Option<()> {
+        // It is as big as Windows has the animation, and not as a style made it.
+        for name in self.nodes.get(&h)?.applied.keys().cloned().collect::<Vec<_>>() {
+            self.restore(h, &name);
+        }
+        let from: FrameworkElement = self.element(h)?;
+        let panel: Panel = self.element(self.nodes.get(&h)?.parent)?;
+        let picture: FrameworkElement = Image::new().ok()?.cast().ok()?;
+        self.named += 1;
+        picture.SetName(&format!("{OWN_ICON}{}", self.named)).ok()?;
+        _ = from.Width().and_then(|n| picture.SetWidth(n));
+        _ = from.Height().and_then(|n| picture.SetHeight(n));
+        _ = from.Margin().and_then(|m| picture.SetMargin(m));
+        _ = from.HorizontalAlignment().and_then(|a| picture.SetHorizontalAlignment(a));
+        _ = from.VerticalAlignment().and_then(|a| picture.SetVerticalAlignment(a));
+        _ = Grid::GetRow(&from).and_then(|n| Grid::SetRow(&picture, n));
+        _ = Grid::GetColumn(&from).and_then(|n| Grid::SetColumn(&picture, n));
+        let picture: UIElement = picture.cast().ok()?;
+        picture.SetIsHitTestVisible(false).ok()?;
+        let children = panel.Children().ok()?;
+        let mut at = 0;
+        children.IndexOf(&from.cast::<UIElement>().ok()?, &mut at).ok()?.then_some(())?;
+        children.InsertAt(at + 1, &picture).ok()?;
+        self.stills.insert(h, (panel, picture));
+        self.drain();
         Some(())
     }
 
@@ -2124,27 +2274,27 @@ impl State {
     }
 
     fn apply(&mut self, h: Handle, p: &Prop, sources: &mut Option<Sources>) -> Result<(), String> {
-        let node = self.nodes.get(&h).ok_or("L'elemento non c'è più")?;
+        let node = self.nodes.get(&h).ok_or_else(|| say!("The element is gone", "L'elemento non c'è più"))?;
         let ty = short_type(&node.ty).to_string();
         let first = !node.applied.contains_key(&p.name);
         let original = if let Value::Fade(motion) = p.value {
             // The one for the opacity is only remembered.
             if p.name == map::FADE_BACKGROUND {
-                self.fade_background(h, motion.ms).map_err(|e| format!("{ty} non accetta questa transizione: {}", e.message()))?
+                self.fade_background(h, motion.ms).map_err(|e| say!("{ty} doesn't take this transition: {}", "{ty} non accetta questa transizione: {}"; e.message()))?
             } else {
                 Original::Unset
             }
         } else if let Value::Depth(z) = p.value {
-            self.depth(h, z).map_err(|_| format!("{ty} non ha un'ombra in Windows"))?
+            self.depth(h, z).map_err(|_| say!("{ty} has no shadow in Windows", "{ty} non ha un'ombra in Windows"))?
         } else if p.name.starts_with('@') {
-            self.transform(h, &p.value).map_err(|e| format!("{ty} non può essere trasformato: {}", e.message()))?
+            self.transform(h, &p.value).map_err(|e| say!("{ty} can't be transformed: {}", "{ty} non può essere trasformato: {}"; e.message()))?
         } else {
-            let kind = self.kind(h, &p.name).ok_or_else(|| format!("{ty} non ha la proprietà {}", p.name))?;
+            let kind = self.kind(h, &p.name).ok_or_else(|| say!("{ty} has no property {}", "{ty} non ha la proprietà {}"; p.name))?;
             let original = if first { self.original(h, &kind, sources) } else { Original::Unset };
-            let bad = |_: windows_core::Error| format!("{ty}.{} non accetta questo valore", p.name);
+            let bad = |_: windows_core::Error| say!("{ty}.{} doesn't take this value", "{ty}.{} non accetta questo valore"; p.name);
             let value = match &p.value {
-                Value::Svg(source) => self.drawing(source).map_err(|e| format!("Non riesco a disegnare questa icona: {e}"))?,
-                Value::Paint(paint) => self.brush(h, paint).map_err(|e| format!("Questo sfondo non funziona: {}", e.message()))?,
+                Value::Svg(source) => self.drawing(source).map_err(|e| say!("I can't draw this icon: {e}", "Non riesco a disegnare questa icona: {e}"))?,
+                Value::Paint(paint) => self.brush(h, paint).map_err(|e| say!("This background doesn't work: {}", "Questo sfondo non funziona: {}"; e.message()))?,
                 Value::Text { ty, text: source } => {
                     let class = ty.unwrap_or(&kind.ty);
                     unsafe { self.base.CreateInstance(&BSTR::from(class), &BSTR::from(source.as_str())) }.map_err(bad)?
@@ -2250,7 +2400,7 @@ impl State {
         let gone = hr.0 as u32 == 0x8007_0490; // ERROR_NOT_FOUND
         if hr.is_err() && !gone {
             let ty = self.nodes.get(&h).map_or("", |n| short_type(&n.ty)).to_string();
-            server::emit(json!({ "t": "error", "message": format!("Non riesco a ripristinare {ty}.{name}: {hr:?}") }));
+            server::emit(json!({ "t": "error", "message": say!("I can't restore {ty}.{name}: {hr:?}", "Non riesco a ripristinare {ty}.{name}: {hr:?}") }));
         }
     }
 

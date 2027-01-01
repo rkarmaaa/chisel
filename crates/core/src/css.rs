@@ -3,6 +3,7 @@
 //!
 //! Element types are XAML class names without their namespace, `#name` is `x:Name`.
 
+use crate::say;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -247,12 +248,12 @@ pub fn parse(text: &str) -> Sheet {
         }
         let line = line_at(start);
         let Some(open) = find_top(&text, start, '{') else {
-            sheet.errors.push(Error { line, message: "Manca “{” dopo il selettore".into() });
+            sheet.errors.push(Error { line, message: say!("“{{” is missing after the selector", "Manca “{{” dopo il selettore") });
             break;
         };
         let close = find_top(&text, open + 1, '}');
         if close.is_none() {
-            sheet.errors.push(Error { line, message: "A questa regola manca la “}” finale".into() });
+            sheet.errors.push(Error { line, message: say!("This rule is missing its closing “}}”", "A questa regola manca la “}}” finale") });
         }
         let end = close.unwrap_or(text.len());
         let decls = declarations(&text, open + 1, end, &line_at, &mut sheet.errors);
@@ -262,7 +263,7 @@ pub fn parse(text: &str) -> Sheet {
                 if d.name.starts_with("--") {
                     vars.insert(d.name, d.value);
                 } else {
-                    sheet.errors.push(Error { line: d.line, message: ":root può contenere solo --variabili".into() });
+                    sheet.errors.push(Error { line: d.line, message: say!(":root can only hold --variables", ":root può contenere solo --variabili") });
                 }
             }
         } else {
@@ -381,7 +382,7 @@ fn declarations(
                     let forced = v.rsplit_once('!').filter(|(_, w)| w.trim().eq_ignore_ascii_case("important")).map(|(v, _)| v.trim_end());
                     out.push(Decl { name: n.trim().into(), value: forced.unwrap_or(v).into(), line, important: forced.is_some() })
                 }
-                _ => errors.push(Error { line, message: format!("“{body}” non è una coppia “proprietà: valore”") }),
+                _ => errors.push(Error { line, message: say!("“{body}” is not a “property: value” pair", "“{body}” non è una coppia “proprietà: valore”") }),
             }
         }
         at = stop + 1;
@@ -392,15 +393,15 @@ fn declarations(
 fn expand(value: &str, vars: &HashMap<String, String>, depth: usize) -> Result<String, String> {
     let Some(i) = value.find("var(") else { return Ok(value.into()) };
     if depth > 16 {
-        return Err("Le variabili si richiamano a vicenda all'infinito".into());
+        return Err(say!("These variables refer to each other endlessly", "Le variabili si richiamano a vicenda all'infinito"));
     }
     let rest = &value[i + 4..];
-    let end = find_top(rest, 0, ')').ok_or("A “var(” manca la “)” finale")?;
+    let end = find_top(rest, 0, ')').ok_or_else(|| say!("“var(” is missing its closing “)”", "A “var(” manca la “)” finale"))?;
     let (name, fallback) = match rest[..end].split_once(',') {
         Some((n, f)) => (n.trim(), Some(f.trim())),
         None => (rest[..end].trim(), None),
     };
-    let v = vars.get(name).map(String::as_str).or(fallback).ok_or_else(|| format!("Variabile {name} sconosciuta"))?;
+    let v = vars.get(name).map(String::as_str).or(fallback).ok_or_else(|| say!("Unknown variable {name}", "Variabile {name} sconosciuta"))?;
     expand(&format!("{}{v}{}", &value[..i], &rest[end + 1..]), vars, depth + 1)
 }
 
@@ -409,12 +410,12 @@ fn selector(text: &str) -> Result<Selector, String> {
     let mut direct = false;
     let mut rest = text.trim();
     if rest.is_empty() {
-        return Err("Selettore vuoto".into());
+        return Err(say!("Empty selector", "Selettore vuoto"));
     }
     while !rest.is_empty() {
         if let Some(r) = rest.strip_prefix('>') {
             if direct || parts.is_empty() {
-                return Err(format!("“>” fuori posto in “{text}”"));
+                return Err(say!("Misplaced “>” in “{text}”", "“>” fuori posto in “{text}”"));
             }
             direct = true;
             rest = r.trim_start();
@@ -426,7 +427,7 @@ fn selector(text: &str) -> Result<Selector, String> {
         rest = r.trim_start();
     }
     if direct {
-        return Err(format!("“{text}” finisce con “>”"));
+        return Err(say!("“{text}” ends with “>”", "“{text}” finisce con “>”"));
     }
     Ok(Selector(parts))
 }
@@ -452,23 +453,23 @@ fn compound<'a>(mut rest: &'a str, whole: &str) -> Result<(Compound, &'a str), S
         if let Some(r) = rest.strip_prefix('#') {
             let (name, r) = ident(r);
             if name.is_empty() {
-                return Err(format!("Manca il nome dopo “#” in “{whole}”"));
+                return Err(say!("A name is missing after “#” in “{whole}”", "Manca il nome dopo “#” in “{whole}”"));
             }
             c.name = Some(name.into());
             rest = r;
         } else if let Some(r) = rest.strip_prefix('[') {
-            let end = find_top(r, 0, ']').ok_or_else(|| format!("Manca “]” in “{whole}”"))?;
+            let end = find_top(r, 0, ']').ok_or_else(|| say!("“]” is missing in “{whole}”", "Manca “]” in “{whole}”"))?;
             c.attrs.push(attr(&r[..end])?);
             rest = &r[end + 1..];
         } else if let Some(r) = rest.strip_prefix(":nth-child(") {
-            let end = r.find(')').ok_or_else(|| format!("Manca “)” in “{whole}”"))?;
-            c.nth = Some(r[..end].trim().parse().map_err(|_| "“:nth-child()” vuole un numero semplice".to_string())?);
+            let end = r.find(')').ok_or_else(|| say!("“)” is missing in “{whole}”", "Manca “)” in “{whole}”"))?;
+            c.nth = Some(r[..end].trim().parse().map_err(|_| say!("“:nth-child()” takes a plain number", "“:nth-child()” vuole un numero semplice"))?);
             rest = &r[end + 1..];
         } else if let Some(r) = rest.strip_prefix(':') {
             let (name, r) = ident(r);
             let Some((_, state)) = State::ALL.iter().find(|(n, _)| *n == name) else {
                 let all: Vec<_> = State::ALL.iter().map(|(n, _)| format!(":{n}")).collect();
-                return Err(format!("“:{name}” non esiste. Gli stati sono {}", all.join(" ")));
+                return Err(say!("“:{name}” doesn't exist. The states are {}", "“:{name}” non esiste. Gli stati sono {}"; all.join(" ")));
             };
             c.states.push(*state);
             rest = r;
@@ -477,7 +478,7 @@ fn compound<'a>(mut rest: &'a str, whole: &str) -> Result<(Compound, &'a str), S
         }
     }
     if rest.len() == before || rest.starts_with([':', '.']) {
-        return Err(format!("“{rest}” non è supportato nel selettore “{whole}”"));
+        return Err(say!("“{rest}” isn't supported in the selector “{whole}”", "“{rest}” non è supportato nel selettore “{whole}”"));
     }
     Ok((c, rest))
 }
@@ -497,7 +498,7 @@ fn attr(text: &str) -> Result<Attr, String> {
         name = name[..name.len() - 1].trim();
     }
     if name.is_empty() {
-        return Err(format!("Manca il nome dell'attributo in “[{text}]”"));
+        return Err(say!("The attribute name is missing in “[{text}]”", "Manca il nome dell'attributo in “[{text}]”"));
     }
     Ok(Attr { name: name.into(), op, value: value.trim_matches(['"', '\'']).into() })
 }
@@ -608,7 +609,7 @@ mod tests {
         assert_eq!(s.rules[0].line, 3);
         assert_eq!(s.rules[0].decls[0].value, "#fff");
         assert_eq!(s.rules[0].decls[1].value, "3px");
-        assert_eq!(s.errors, [Error { line: 6, message: "Variabile --no sconosciuta".into() }]);
+        assert_eq!(s.errors, [Error { line: 6, message: "Unknown variable --no".into() }]);
     }
 
     #[test]

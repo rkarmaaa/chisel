@@ -1,5 +1,6 @@
 //! Turns CSS declarations into the XAML properties the tap sets.
 
+use crate::say;
 use crate::colors::NAMES;
 use crate::css::{self, Decl, short_type};
 use crate::symbols;
@@ -220,10 +221,10 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
                 }
                 "margin" | "padding" => set(&capital(&d.name), text(sides(v)?)),
                 // Followed by the tap, which draws the marks of the other windows.
-                "count" => _ = count(v).ok_or_else(|| format!("“{v}”: scrivi windows, oppure windows 8 per averne al massimo 8"))?,
+                "count" => _ = count(v).ok_or_else(|| say!("“{v}”: write windows, or windows 8 for 8 at most", "“{v}”: scrivi windows, oppure windows 8 per averne al massimo 8"))?,
                 "gap" => set("Spacing", text(num(length(v)?))),
                 "grid-template-columns" => {
-                    let n = columns(v).ok_or_else(|| format!("“{v}”: scrivi quante colonne, come repeat(4, 1fr)"))?;
+                    let n = columns(v).ok_or_else(|| say!("“{v}”: write how many columns, like repeat(4, 1fr)", "“{v}”: scrivi quante colonne, come repeat(4, 1fr)"))?;
                     set("MaximumRowsOrColumns", text(n.to_string()));
                 }
                 "opacity" => set("Opacity", text(num(ratio(v)?.clamp(0.0, 1.0)))),
@@ -261,7 +262,7 @@ pub fn map(decls: &[&Decl], ty: &str) -> (Vec<Prop>, Vec<css::Error>) {
                 "icon" | "src" => set("Source", icon(v)?),
                 "content" => set("Text", text(v.trim_matches(['"', '\'']).into())),
                 n if n.starts_with(|c: char| c.is_ascii_uppercase()) => set(n, text(v.trim_matches(['"', '\'']).into())),
-                n => return Err(format!("Proprietà “{n}” sconosciuta")),
+                n => return Err(say!("Unknown property “{n}”", "Proprietà “{n}” sconosciuta")),
             }
             Ok(())
         })();
@@ -329,11 +330,11 @@ fn num(n: f32) -> String {
 }
 
 fn number(s: &str) -> Result<f32, String> {
-    s.trim().parse().ok().filter(|n: &f32| n.is_finite()).ok_or_else(|| format!("“{s}” non è un numero"))
+    s.trim().parse().ok().filter(|n: &f32| n.is_finite()).ok_or_else(|| say!("“{s}” is not a number", "“{s}” non è un numero"))
 }
 
 fn length(s: &str) -> Result<f32, String> {
-    number(s.trim().trim_end_matches("px")).map_err(|_| format!("“{s}” non è una misura, prova per esempio 12px"))
+    number(s.trim().trim_end_matches("px")).map_err(|_| say!("“{s}” is not a length, try 12px for example", "“{s}” non è una misura, prova per esempio 12px"))
 }
 
 fn ratio(s: &str) -> Result<f32, String> {
@@ -350,7 +351,7 @@ fn angle(s: &str) -> Result<f32, String> {
         (_, Some(n)) => (n, 180.0 / std::f32::consts::PI),
         _ => (s.trim_end_matches("deg"), 1.0),
     };
-    number(n).map(|n| n * degrees).map_err(|_| format!("“{s}” non è un angolo, prova per esempio 45deg"))
+    number(n).map(|n| n * degrees).map_err(|_| say!("“{s}” is not an angle, try 45deg for example", "“{s}” non è un angolo, prova per esempio 45deg"))
 }
 
 #[derive(Default)]
@@ -376,17 +377,17 @@ fn transition(v: &str) -> Result<Transition, String> {
             let ms = word.strip_suffix("ms").map(|n| (n, 1.0)).or(word.strip_suffix('s').map(|n| (n, 1000.0)));
             let ms = ms.and_then(|(n, by)| Some(n.parse::<f32>().ok()? * by)).filter(|n| (0.0..=10_000.0).contains(n));
             match (word, ms) {
-                (_, Some(_)) if time.is_some() => return Err("Le transizioni partono subito: togli il secondo tempo".into()),
+                (_, Some(_)) if time.is_some() => return Err(say!("Transitions start right away: remove the second time", "Le transizioni partono subito: togli il secondo tempo")),
                 (_, Some(ms)) => time = Some(ms),
                 ("linear", _) => ease = Ease::Linear,
                 ("ease-in", _) => ease = Ease::In,
                 ("ease" | "ease-out", _) => ease = Ease::Out,
                 ("ease-in-out", _) => ease = Ease::InOut,
                 ("all" | "background" | "background-color" | "opacity" | "transform" | "scale" | "translate" | "rotate", _) => what = word,
-                _ => return Err(format!("“{word}” non può avere una transizione: usa background, opacity, scale, translate o rotate")),
+                _ => return Err(say!("“{word}” can't have a transition: use background, opacity, scale, translate or rotate", "“{word}” non può avere una transizione: usa background, opacity, scale, translate o rotate")),
             }
         }
-        let motion = Motion { ms: time.ok_or("Manca la durata, per esempio 200ms")?, ease };
+        let motion = Motion { ms: time.ok_or_else(|| say!("The duration is missing, for example 200ms", "Manca la durata, per esempio 200ms"))?, ease };
         if matches!(what, "all" | "background" | "background-color") {
             out.background = motion;
         }
@@ -403,7 +404,7 @@ fn transition(v: &str) -> Result<Transition, String> {
 
 /// `left top`, `50% 100%`, `bottom`. Pixels have become percentages by now.
 fn origin(v: &str) -> Result<(f32, f32), String> {
-    let bad = || format!("“{v}” non è un punto, prova per esempio left top oppure 50% 100%");
+    let bad = || say!("“{v}” is not a point, try left top or 50% 100% for example", "“{v}” non è un punto, prova per esempio left top oppure 50% 100%");
     let words: Vec<_> = v.split_whitespace().collect();
     let (x, y) = match words[..] {
         [y @ ("top" | "bottom")] => ("center", y),
@@ -428,9 +429,9 @@ pub fn is_clear(background: &str) -> bool {
 
 fn bezier(points: &str) -> Result<Ease, String> {
     let n = points.split(',').map(number).collect::<Result<Vec<_>, _>>()?;
-    let n: [f32; 4] = n.try_into().map_err(|_| "cubic-bezier vuole quattro numeri, per esempio cubic-bezier(0.3, 1.5, 0.6, 1)")?;
+    let n: [f32; 4] = n.try_into().map_err(|_| say!("cubic-bezier takes four numbers, for example cubic-bezier(0.3, 1.5, 0.6, 1)", "cubic-bezier vuole quattro numeri, per esempio cubic-bezier(0.3, 1.5, 0.6, 1)"))?;
     if [n[0], n[2]].iter().any(|x| !(0.0..=1.0).contains(x)) || [n[1], n[3]].iter().any(|y| y.abs() > 5.0) {
-        return Err("In cubic-bezier il primo e il terzo numero vanno da 0 a 1".into());
+        return Err(say!("In cubic-bezier the first and third numbers go from 0 to 1", "In cubic-bezier il primo e il terzo numero vanno da 0 a 1"));
     }
     Ok(Ease::Bezier(n))
 }
@@ -448,7 +449,7 @@ fn four(v: &str) -> Result<[f32; 4], String> {
         [a, b] => Ok([a, b, a, b]),
         [a, b, c] => Ok([a, b, c, b]),
         [a, b, c, d] => Ok([a, b, c, d]),
-        _ => Err(format!("“{v}”: servono da una a quattro misure")),
+        _ => Err(say!("“{v}”: one to four lengths are needed", "“{v}”: servono da una a quattro misure")),
     }
 }
 
@@ -510,7 +511,7 @@ fn sides(v: &str) -> Result<String, String> {
 fn corners(v: &str) -> Result<String, String> {
     let c = four(v)?;
     if c.iter().any(|n| *n < 0.0) {
-        return Err("“border-radius” non può essere negativo".into());
+        return Err(say!("“border-radius” can't be negative", "“border-radius” non può essere negativo"));
     }
     Ok(format!("{},{},{},{}", c[0], c[1], c[2], c[3]))
 }
@@ -526,7 +527,7 @@ fn weight(v: &str) -> Result<&'static str, String> {
         "700" | "bold" => "Bold",
         "800" => "ExtraBold",
         "900" => "Black",
-        _ => return Err(format!("“{v}” non è un peso valido, usa da 100 a 900")),
+        _ => return Err(say!("“{v}” is not a valid weight, use 100 to 900", "“{v}” non è un peso valido, usa da 100 a 900")),
     })
 }
 
@@ -535,7 +536,7 @@ fn call<'a>(v: &'a str, name: &str) -> Option<&'a str> {
 }
 
 fn url(v: &str) -> Result<String, String> {
-    let raw = call(v, "url").ok_or_else(|| format!("“{v}”: usa la forma url(\"C:/icons/app.png\")"))?;
+    let raw = call(v, "url").ok_or_else(|| say!("“{v}”: write it as url(\"C:/icons/app.png\")", "“{v}”: usa la forma url(\"C:/icons/app.png\")"))?;
     let raw = raw.trim().trim_matches(['"', '\'']).replace('\\', "/");
     Ok(if raw.contains("://") || raw.starts_with("ms-") { raw } else { format!("file:///{raw}") })
 }
@@ -543,9 +544,9 @@ fn url(v: &str) -> Result<String, String> {
 /// `url("C:/icons/app.png")` or `symbol(lens, #ffffff)`.
 fn icon(v: &str) -> Result<Value, String> {
     if let Some(args) = call(v, "symbol") {
-        let (name, color) = args.split_once(',').ok_or("Scrivi nome e colore, per esempio symbol(lens, #ffffff)")?;
+        let (name, color) = args.split_once(',').ok_or_else(|| say!("Write a name and a color, for example symbol(lens, #ffffff)", "Scrivi nome e colore, per esempio symbol(lens, #ffffff)"))?;
         let name = name.trim();
-        return symbols::svg(name, parse_color(color)?).map(Value::Svg).ok_or_else(|| format!("Il simbolo “{name}” non esiste"));
+        return symbols::svg(name, parse_color(color)?).map(Value::Svg).ok_or_else(|| say!("There is no symbol “{name}”", "Il simbolo “{name}” non esiste"));
     }
     match local_file(v).filter(|p| is_svg(p)) {
         Some(path) => Ok(Value::Svg(path)),
@@ -568,7 +569,7 @@ fn fill(v: &str) -> Result<Fill, String> {
     }
     if v.starts_with("url(") {
         let file = url(v)?;
-        return if is_svg(&file) { Err("Un SVG non può fare da sfondo: usa un PNG o un JPG".into()) } else { Ok(Fill::Image(file)) };
+        return if is_svg(&file) { Err(say!("An SVG can't be a background: use a PNG or a JPG", "Un SVG non può fare da sfondo: usa un PNG o un JPG")) } else { Ok(Fill::Image(file)) };
     }
     let Some(args) = call(v, "linear-gradient") else { return Ok(Fill::Color(parse_color(v)?)) };
     let mut parts = css::split_top(args, ',');
@@ -584,7 +585,7 @@ fn fill(v: &str) -> Result<Fill, String> {
         parts.remove(0);
     }
     if parts.len() < 2 {
-        return Err("Una sfumatura ha bisogno di almeno due colori".into());
+        return Err(say!("A gradient needs at least two colors", "Una sfumatura ha bisogno di almeno due colori"));
     }
     let last = (parts.len() - 1) as f32;
     let stops = parts
@@ -607,7 +608,7 @@ fn filters(v: &str) -> Result<(f32, f32), String> {
             } else if let Some(n) = call(f, "saturate") {
                 saturation = ratio(n)?.clamp(0.0, 2.0);
             } else {
-                return Err(format!("“{f}” qui non è supportato, usa blur() o saturate()"));
+                return Err(say!("“{f}” isn't supported here, use blur() or saturate()", "“{f}” qui non è supportato, usa blur() o saturate()"));
             }
         }
     }
@@ -620,7 +621,7 @@ fn hex([r, g, b, a]: Rgba) -> String {
 }
 
 pub fn parse_color(v: &str) -> Result<Rgba, String> {
-    let bad = || format!("“{v}” non è un colore");
+    let bad = || say!("“{v}” is not a color", "“{v}” non è un colore");
     let t = v.trim().to_ascii_lowercase();
     if let Some(h) = t.strip_prefix('#') {
         let d = h.chars().map(|c| c.to_digit(16).map(|d| d as u8)).collect::<Option<Vec<_>>>().ok_or_else(bad)?;

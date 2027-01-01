@@ -4,8 +4,10 @@
 mod bindings;
 mod colors;
 pub mod css;
+pub mod lang;
 pub mod units;
 pub mod map;
+pub mod monitors;
 pub mod png;
 pub mod symbols;
 pub mod pipe;

@@ -51,6 +51,6 @@ pub fn run(name: &str, advised: HRESULT) {
 fn handle(m: Value) {
     let sent = ui::post(move |s| s.command(&m));
     if !sent {
-        emit(json!({ "t": "error", "message": "La barra non è ancora pronta" }));
+        emit(json!({ "t": "error", "message": chisel_core::say!("The taskbar isn't ready yet", "La barra non è ancora pronta") }));
     }
 }

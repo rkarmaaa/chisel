@@ -92,7 +92,7 @@ fn register() {
 
 impl State {
     /// The window an element tree is drawn in, with its top left corner and scale.
-    fn place(&self, root: u64) -> Option<(HWND, POINT, f32)> {
+    pub fn place(&self, root: u64) -> Option<(HWND, POINT, f32)> {
         let source: IDesktopWindowXamlSourceNative = self.element(root)?;
         let mut hwnd = std::ptr::null_mut();
         let mut origin = POINT::default();
