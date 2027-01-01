@@ -117,6 +117,8 @@ fn stage() -> Result<(PathBuf, String), String> {
     let bytes = std::fs::read(&source).map_err(|e| say!("I can't read {}: {e}", "Non riesco a leggere {}: {e}"; source.display()))?;
     let mut hash = DefaultHasher::new();
     bytes.hash(&mut hash);
+    // The same file from two folders is loaded twice, and each has to answer under a name of its own.
+    dir.hash(&mut hash);
     let id = format!("{:016x}", hash.finish());
     let target_dir = dir.join("tap");
     let target = target_dir.join(format!("chisel-{id}.dll"));
