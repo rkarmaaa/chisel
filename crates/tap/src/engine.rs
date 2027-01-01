@@ -72,6 +72,10 @@ const LOADING: &str = "ProgressIndicator";
 const STRIP: [f32; 4] = [16.0, 32.0, 16.0, 32.0];
 /// A pinned app takes this much of the Start menu, and a folder this much with the gaps after it.
 const TILE: (f32, f32) = (96.0, 84.0);
+/// A recommended file, the gap after it, and what Windows leaves beside them.
+const RECOMMENDED: f32 = 268.0;
+const RECOMMENDED_GAP: f32 = 20.0;
+const RECOMMENDED_SIDE: f32 = 52.0;
 const FOLDER: f32 = 156.0;
 /// Between the box of a folder and its icons.
 const FOLDER_PADDING: f32 = 10.0;
@@ -1097,6 +1101,21 @@ impl State {
         };
         match (&*name, &*ty) {
             ("PinnedList", _) => decls.retain(|d| d.name != "gap" && (d.name != "height" || d.value != FIT)),
+            ("Root", "Grid") if self.name_of(parent) == PINNED => {
+                let list = self.named("PinnedList")?;
+                if self.said(list, "gap").is_some() || self.said(list, "margin").is_some() {
+                    return None;
+                }
+                let (room, line) = self.wider()?;
+                // The list keeps some more on its right, where nobody sees why.
+                const INSIDE: f32 = 24.0;
+                let columns = ((room - 36.0 - INSIDE) / TILE.0).floor();
+                let side = (room - columns * TILE.0) / 2.0;
+                if columns < 1.0 || side < INSIDE {
+                    return None;
+                }
+                give(px("padding", format!("0px {}px 0px {side}px", side - INSIDE), line));
+            }
             // With all of them there already, it would do nothing.
             ("ShowMorePinnedGrid", _) => {
                 let list = self.named("PinnedList")?;
@@ -1237,7 +1256,18 @@ impl State {
                 give(px("max-height", height, less?.2));
             }
             (n, _) if n.starts_with("RecommendedItemRoot") => {
-                let (room, lost, line) = self.room(54.0)?;
+                let Some((room, lost, line)) = self.room(54.0) else {
+                    // As many as Windows puts side by side, up to where the button above them ends.
+                    let (room, line) = self.wider()?;
+                    let each = RECOMMENDED + RECOMMENDED_GAP;
+                    let columns = ((room - RECOMMENDED_SIDE) / each).floor();
+                    let width = ((room - 2.0 * RECOMMENDED_SIDE + RECOMMENDED_GAP) / columns - RECOMMENDED_GAP).floor();
+                    if columns < 1.0 || width <= RECOMMENDED {
+                        return None;
+                    }
+                    give(px("min-width", format!("{width}px"), line));
+                    return None;
+                };
                 let cell = 256.0f32.min(((room - lost) / (room / 256.0).floor()).floor());
                 give(px("min-width", format!("{}px", cell - 20.0), line));
                 give(px("max-width", format!("{}px", cell - 20.0), line));
@@ -1317,6 +1347,15 @@ impl State {
 
     fn pinned(&self, h: Handle) -> Option<Handle> {
         self.ancestors(h).find(|a| self.name_of(*a) == "PinnedList")
+    }
+
+    /// With a width of its own, how much room the menu has for its content, and which line says so. Windows starts everything
+    /// from the left, and what is too much would all be on the right.
+    fn wider(&mut self) -> Option<(f32, usize)> {
+        let menu = self.named("MainMenu")?;
+        let line = self.said(menu, "width")?.line;
+        let lost = self.room(0.0).map_or(0.0, |r| r.1);
+        Some((self.size_now(menu)?.0 - 2.0 - lost, line))
     }
 
     /// How wide the menu is less `beside`, how much of that the padding around its content takes, and which line says so.
@@ -1977,6 +2016,7 @@ impl State {
             "MainMenu" => &["Width"],
             "FrameRoot" => &["MaxHeight"],
             "MaxHeightEnforcer" | PINNED => &["Height"],
+            n if n.starts_with("RecommendedItemRoot") => &["MinWidth"],
             _ => &[],
         };
         if self.search && self.name_of(h) == "SearchBoxControl" {
@@ -2234,6 +2274,7 @@ impl State {
         let property = match name {
             "Width" => FrameworkElement::WidthProperty(),
             "Height" => FrameworkElement::HeightProperty(),
+            "MinWidth" => FrameworkElement::MinWidthProperty(),
             _ => FrameworkElement::MaxHeightProperty(),
         };
         if let Some(listener) = Listener::new(&e, property, move || _ = ui::post(move |s| s.retake(h, name))) {
@@ -2251,6 +2292,7 @@ impl State {
         let now = match name {
             "Width" => e.Width(),
             "Height" => e.Height(),
+            "MinWidth" => e.MinWidth(),
             _ => e.MaxHeight(),
         };
         if let (Ok(now), Ok(ours)) = (now, text.parse::<f64>())
@@ -2268,6 +2310,7 @@ impl State {
             _ = match name {
                 "Width" => e.SetWidth(ours),
                 "Height" => e.SetHeight(ours),
+                "MinWidth" => e.SetMinWidth(ours),
                 _ => e.SetMaxHeight(ours),
             };
         }
