@@ -201,17 +201,23 @@ fn run() {
         if zoom::is_on() {
             twice::start();
         }
-        zoom::look_at(GetForegroundWindow());
+        alone(|| zoom::look_at(GetForegroundWindow()));
         let mut m = MSG::default();
         while GetMessageW(&mut m, std::ptr::null_mut(), 0, 0).as_bool() {
-            if m.message == WM_TIMER && !zoom::woke(m.wParam) {
-                _ = KillTimer(std::ptr::null_mut(), m.wParam);
-                NEW.take().into_iter().for_each(see);
+            if m.message == WM_TIMER {
+                alone(|| {
+                    if !zoom::woke(m.wParam) {
+                        _ = KillTimer(std::ptr::null_mut(), m.wParam);
+                        NEW.take().into_iter().for_each(see);
+                    }
+                });
             }
             while twice::is_waiting() {
-                twice::turn();
+                alone(twice::turn);
             }
         }
+        // Nothing that is heard from here on counts.
+        BUSY.set(true);
         for hook in hooks {
             _ = UnhookWinEvent(hook);
         }
@@ -230,8 +236,7 @@ unsafe extern "system" fn each(window: HWND, _: LPARAM) -> BOOL {
 /// No event of Windows has this number.
 const STIRRED: u32 = 0;
 
-/// What Windows says of its windows, for this effect and for the other. Hiding a window asks Windows for something, and
-/// while it answers it goes on telling: what it says then waits for the one before to be done.
+/// What Windows says of its windows, for this effect and for the other.
 pub unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, window: HWND, object: i32, _: i32, _: u32, time: u32) {
     // Programs move many a window that nobody asked about, and those mustn't take the place of the one that counts. They
     // are only a sign that something happens.
@@ -247,9 +252,17 @@ pub unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, window: HWND, 
         w.retain(|(e, ..)| event != *e || !matches!(event, zoom::EVENT_PLACED | STIRRED));
         w.push_back((event, window, time));
     });
+    alone(|| {});
+}
+
+/// Does something on the thread of the effects, and then what was heard meanwhile. All that thread does goes through here:
+/// whatever asks Explorer for something lets Windows go on telling while it waits, and what it tells must not come in
+/// between, where the same things are in use.
+fn alone(first: impl FnOnce()) {
     if BUSY.replace(true) {
         return;
     }
+    first();
     while let Some((event, window, time)) = WAITING.with_borrow_mut(VecDeque::pop_front) {
         if event == zoom::EVENT_PLACED {
             zoom::placed(window, time);

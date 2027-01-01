@@ -119,11 +119,12 @@ fn view_of(window: HWND) -> Option<IView> {
         views.GetViewOfWindow(window, &mut out).ok().ok()?;
         (!out.is_null()).then(|| IView::from_raw(out))
     };
-    VIEWS.with_borrow_mut(|views| {
-        // Explorer may have restarted since, and with it the one that answers.
-        views.as_ref().and_then(ask).or_else(|| {
-            *views = connect();
-            views.as_ref().and_then(ask)
-        })
+    // A copy, as other things can happen on this thread while Explorer answers.
+    let views = VIEWS.with_borrow(Clone::clone);
+    // Explorer may have restarted since, and with it the one that answers.
+    views.as_ref().and_then(ask).or_else(|| {
+        let views = connect();
+        VIEWS.set(views.clone());
+        views.as_ref().and_then(ask)
     })
 }

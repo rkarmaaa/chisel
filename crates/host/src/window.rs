@@ -319,11 +319,10 @@ fn fit(hwnd: HWND) {
     if !unsafe { IsZoomed(hwnd) }.as_bool() {
         r.top += EDGE;
     }
-    CONTROLLER.with_borrow(|c| {
-        if let Some(c) = c {
-            unsafe { _ = c.SetBounds(r) };
-        }
-    });
+    // A copy, as the engine can come back here before it is done.
+    if let Some(c) = CONTROLLER.with_borrow(Clone::clone) {
+        unsafe { _ = c.SetBounds(r) };
+    }
 }
 
 unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -365,11 +364,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, w: WPARAM, l: LP
                 tell(now);
             }
         }
-        WM_MOVE => CONTROLLER.with_borrow(|c| {
-            if let Some(c) = c {
+        WM_MOVE => {
+            if let Some(c) = CONTROLLER.with_borrow(Clone::clone) {
                 unsafe { _ = c.NotifyParentWindowPositionChanged() };
             }
-        }),
+        }
         WM_SETFOCUS => {
             // A copy, as giving the focus away comes back here.
             if let Some(c) = CONTROLLER.with_borrow(Clone::clone) {
