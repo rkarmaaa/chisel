@@ -132,7 +132,7 @@ the states of the same element, unless those are `!important` too.
 - **Marks of an open app:** `count` (`1`, `windows`, `windows 8`), only for `#RunningIndicator`
 - **Look:** `opacity`, `display`, `visibility`, `scale`, `translate`, `rotate`, `transform-origin`
 - **Transition:** `transition`, see below
-- **Pictures and content:** `icon: url("C:/icons/app.png")` (SVG too), `icon: symbol(lens, #ffffff)`, `content: "text"`
+- **Pictures and content:** `icon: url("C:/icons/app.png")` (SVG too; also for `#LaunchListButton #Icon`, the Start button), `icon: symbol(lens, #ffffff)`, `content: "text"`
 - **XAML:** any property written with a capital, for example `HorizontalAlignment: Center`
 
 Background, border and corners given to a button also hold while it is active or under the pointer.
@@ -144,7 +144,7 @@ The `width` and `height` an icon has only in some state, such as `:hover`, make 
 what is beside it, and follow its `transition`.
 
 `symbol()` takes a color and one of these names: `lens`, `lens-left`, `lens-bold`, `lens-plus`, `lens-list`, `spark`, `star`,
-`bolt`, `compass`, `target`, `prompt`, `command`, `slash`, `grid`, `chevron`, `dot`. It needs no file, so themes carry it along.
+`bolt`, `compass`, `target`, `prompt`, `command`, `slash`, `grid`, `chevron`, `dot`, `windows`. It needs no file, so themes carry it along.
 
 ### Transitions
 

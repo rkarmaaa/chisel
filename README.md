@@ -19,45 +19,63 @@ Windows 11 on an x64 PC, but no administrator.
 
 Windows may say it doesn't recognize the app, because the installer isn't signed. Choose *More info*, then *Run anyway*.
 
-The editor opens in your browser. Its interface is in Italian for now.
+The editor opens in your browser, or in a window of its own if you choose so in the settings. It speaks English and Italian.
 
 ## How it works
 
 ![The editor: elements on the left, fields in the middle, CSS on the right](docs/editor.jpg)
 
 1. **Start from the dashboard:** apply a theme and tick what you want to see. For anything finer, choose it from the list
-   on the left, or press *Seleziona sulla barra* and click the taskbar.
+   on the left, or press *Pick on the taskbar* and click the taskbar.
    To pick something inside the Start menu or the hidden icons, hold Ctrl while you click to open them, then let go.
 2. **Change the values** in the middle. The tabs above them are for states, such as the active app or the pointer over it.
-3. **Close the tab** when you are done. Your style is already saved and stays on.
+3. **Close the editor** when you are done. Your style is already saved and stays on.
 
 The Start menu closes when you click elsewhere, so the editor draws a live preview of it. You can click that too.
 For the apps on the taskbar it draws one in every state: open, in front, with several windows, loading.
 
+The **Start button** can have its icon in a single color, or a picture of yours in its place.
+
+### More than a style
+
+![The features of the dashboard, each with its drawing](docs/dashboard.jpg)
+
+These are in the dashboard too, all off until you tick them:
+
+- **Genie effect.** Windows pour into their button when you minimize them, and come back out of it.
+- **Full screen transition.** Windows grow to fill the screen and shrink back instead of jumping from one size to the other.
+- **Magnify the icons.** They grow as the pointer comes near, as in the Dock of a Mac.
+- **Recycle Bin** after the last app, in the style of your other buttons. It can have two pictures of yours, for when it is
+  empty and when it is full, and a thin line before it.
+- **Monitors.** With more than one, choose which show the taskbar and the arrow of the hidden icons.
+
 ### Genie effect
 
-Minimize a window and it pours into its button on the taskbar, as on a Mac. Turn on *Effetto Genio* in the dashboard, where
+Minimize a window and it pours into its button on the taskbar, as on a Mac; open it and it comes back out. Games and
+programs that fill the screen are left alone, and so is any program you choose. Turn on *Genie effect* in the dashboard, where
 a drawing shows it in motion, and choose how long it takes: from 100 to 1500 ms, in steps of 10.
 
 It is off to begin with, and light: the graphics card moves the picture and nothing runs until you minimize a window. While
 it is on, Windows doesn't animate windows when you maximize or close them. Programs that run as administrator keep Windows'
 own animation, and so does everything if you have turned off animations in Windows.
 
+The full screen transition takes from 80 to 800 ms. It works in the same way, and costs as little.
+
 ### Everyday use
 
 Chisel's icon beside the clock reopens the editor or pauses your style. To have the style at every start of the PC, turn
-on *Avvia con Windows* in the settings.
+on *Start with Windows* in the settings, where the language is too.
 
 ### Updates
 
 Once a day, when it starts, Chisel asks GitHub whether there is a new version, checks that the installer is the published
 one and installs it while the editor is closed. In the editor you choose when. It sends nothing about you or your PC, and
-you can turn it off in the settings. *Verifica aggiornamenti*, there and in the menu of the icon beside the clock, looks
+you can turn it off in the settings. *Check for updates*, there and in the menu of the icon beside the clock, looks
 right away.
 
 ## Themes
 
-![The five included themes: Vetro, Isole, Aurora, Carta and Essenziale](docs/themes.png)
+![The five included themes: Glass, Islands, Aurora, Paper and Minimal](docs/themes.png)
 
 Start from an included theme, change it and save it among your own. You can keep as many as you like, export them as
 `.css` files and import other people's. Pictures stay on your PC and are not part of the exported file.
@@ -76,7 +94,7 @@ The [CSS guide](docs/css.md) lists selectors, states, units, properties and the 
 
 ## If something goes wrong
 
-- **You want the original taskbar:** right-click Chisel's icon, then *Esci e ripristina la barra*. Or run `chisel stop`.
+- **You want the original taskbar:** right-click Chisel's icon, then *Quit and restore the taskbar*. Or run `chisel stop`.
 - **The taskbar keeps restarting:** Chisel notices and pauses your style by itself.
 - **Another app changes the taskbar:** TranslucentTB and some Windhawk mods can conflict with Chisel.
 

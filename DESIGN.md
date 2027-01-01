@@ -20,7 +20,8 @@ The editor reads like a code editor crossed with a Notion page: lines of text wi
   Thin rules divide groups and panels. No cards, tiles, shadows or boxes inside boxes.
 - **Pure greys.** Every background, line and text grey has R = G = B. No tint, ever.
 - **One accent, blue.** It marks what the user has set, what is selected and what has focus. Nothing decorative.
-- **Values are typed.** Never sliders, except for how long the genie effect takes. A number field has its unit beside it; a color shows its HEX code and a square
+- **Values are typed.** Sliders only for what has to be tried by eye (how long the genie effect takes, how big icons get),
+  always `ui/slider.js`: a plain line with a round handle, a short mark at the usual value and the number beside it. A number field has its unit beside it; a color shows its HEX code and a square
   that opens the browser's color picker.
 - **No generic AI look:** gradients, glow, colored icon badges, pill rows, emoji, big rounded corners.
 
@@ -34,7 +35,9 @@ Defined in `:root` as `light-dark(light, dark)`. Always use the variable, and al
 | `--side` | `#f7f7f7` | `#0a0a0a` | side panels and code |
 | `--raise` | `#ececec` | `#212121` | fields, hover, current row |
 | `--line` | `#e2e2e2` | `#262626` | dividing rules |
-| `--thumb` | `#c9c9c9` | `#3a3a3a` | scroll bars: a line of 4px, everywhere |
+| `--field` | `#e2e2e2` | `#2c2c2c` | a field under the pointer |
+| `--scroll` | `#dedede` | `#262626` | scroll bars: a line of 4px, everywhere, barely there |
+| `--thumb` | `#c9c9c9` | `#3a3a3a` | a scroll bar under the pointer, lines of the tree |
 | `--text` | `#171717` | `#ededed` | titles, values that are set |
 | `--quiet` | `#5e5e5e` | `#a3a3a3` | labels, buttons |
 | `--faint` | `#737373` | `#808080` | hints, counts, icons at rest |
@@ -54,6 +57,12 @@ Code has its own set, `--code-type`, `--code-name`, `--code-state`, `--code-prop
 - 26px between fields, 9px above and below a line. Radius 4 to 5px, 8px for menus.
 - Number fields are at least 44px wide, HEX fields 88px.
 
+### Drawings
+
+The main features have a drawing each (`ui/drawings.js`): grey outlines only, whether the feature is on or off, a square, no
+background, nothing when pointed at. Each moves for ever in a round whose end looks exactly like its beginning. As SVG, four of
+them took more than half a processor core; on a canvas, with one clock and only while on screen, they take an eighth.
+
 ### Icons
 
 Small, inline, in the text color, beside elements, fields and actions: they help to find things at a glance.
@@ -61,14 +70,17 @@ Draw them in `ui/icons.js` on a 24px grid, stroke 1.7, round ends, no fill. Show
 
 ## Words
 
-- The interface and its errors are in Italian. README, docs, code, comments and this file are in English.
-- Capital first letter everywhere, **except the names of fields** (`angoli`, `spessore`) and fill choices, in lowercase.
-- Short and plain, with "tu". Say what happened and what to do: "Non trovo l'immagine C:/foto.png".
-- Name things as people see them ("Pulsanti delle app"), not as Windows does (`TaskListButton`).
+- Everything a person reads is in English and in Italian, with English as the default. In the editor write it in English inside
+  `say('…')` (`ui/language.js`), or plainly in `index.html`, and give its Italian in `ui/it.js`: a test finds what is missing.
+  In Rust write both: `say!("English", "italiano")`. README, docs, code, comments and this file are in English only.
+- Capital first letter everywhere, **except the names of fields** (`corners`, `thickness`) and fill choices, in lowercase.
+- Short and plain; in Italian with "tu". Say what happened and what to do: "I can't find the picture C:/photo.png".
+- Name things as people see them ("App buttons"), not as Windows does (`TaskListButton`).
+- Themes are written in the language of the editor, names of variables included, and recognized in both (`isTheme`).
 
 ## Behavior
 
-- A value that is set turns `--text` and `--accent`; one that comes from Windows or from "Sempre" stays `--faint`.
+- A value that is set turns `--text` and `--accent`; one that comes from Windows or from "Always" stays `--faint`.
 - Choose the unit that makes sense first: `%` for what fills its window, `px` for corners and borders, `%` for opacity.
   Changing the unit converts the value, so nothing moves.
 - Arrow keys, and the wheel once the field is clicked, change a number: Shift ×10, Alt ×0.1. Clicking a field selects all of it. An empty field removes the value.
@@ -77,18 +89,30 @@ Draw them in `ui/icons.js` on a 24px grid, stroke 1.7, round ends, no fill. Show
   finding the value in the code and removing it. A field that is part of a value (one filter, one side, one color of a
   gradient) says how to read and write its part with `f.read` and `f.put`, so variables work there too.
 - The list on the left is a tree of two levels, never more (`kids` in the catalog): what is drawn inside something hangs from
-  it. Under its parent a name is short (“Icone”); elsewhere `fullName` says whose it is.
+  it. Under its parent a name is short (“Icons”); elsewhere `fullName` says whose it is.
   What the style hides stays listed, dimmed and with the crossed eye: it is the only way to bring it back.
 - `!important` is one pin for each line, at its right end, and only where the line has a value: never one for each field.
 - A curve is always shown by its own drawing (`curveIcon`), in the list as in the field.
 - Pointing at the drawing of the Start menu lights up what a click would choose, with its name. It goes by the places of
   the elements (`findTargets`), because many of them draw nothing.
 - The first page (`ui/home.js`) is for who opens Chisel for the first time: themes and a few ticks, in words anyone
-  understands. A tick turned off gives back what the style had before it.
+  understands. A tick turned off gives back what the style had before it. The main features come first (`ui/features.js`):
+  they aren't style, so they stay whatever the theme and Ctrl+Z doesn't touch them. Below are the small changes.
+- Ctrl+F in the code goes to the first result while one types (`ui/search-panel.js`).
+- The editor can have a window of its own (`window.rs`): the WebView2 that comes with Windows 11, in a window without a title bar.
+  The header of the page is the only bar: who we are on the left, the commands in the middle, the buttons of the window on the
+  right (`.window`, when the page is opened with `?window`). Where WebView2 is missing the browser is used.
+- The settings are a page like the others (`ui/settings.js`): a line each, with its name and what it does on the left and how
+  it is now on the right. What belongs to a feature stays beside that feature.
+- Everything that changes the bar can be undone, the features of the dashboard too (`featureStep`). What the editor does by itself,
+  such as tidying the CSS, is never a step of its own.
+- The wheel and the arrow keys go from one multiple of the step to the next (`stepped`). A field that only takes whole or
+  positive numbers says so with `whole` and `min`.
+- Ready-made choices only where people asked for them: the bin has two places for pictures of one's own, and no set of ours.
 - What opens and closes in the page is a `<details>`, all with one look: an arrow that turns, a name and a fainter hint.
 - Both previews lie over the same drawing (`ui/backdrops.js`), chosen above the Start menu: SVG of a few hundred bytes with
   sharp edges and fine detail, or transparency, blur and grain couldn't be judged.
-- An app of the bar is drawn in all its states at once (`ui/app-preview.js`), on a bar with a frame of its own around it, since the real one is in one at a time. It works
+- An app of the bar is drawn in all its states at once (`ui/app-preview.js`), on two bars of five so that none is out of sight, since the real one is in one at a time. It works
   out the style with a cascade of its own, which must follow the one in `css.rs`. A click on a drawing leads to its state.
 - A submenu is opened and closed by our code alone (`popover="manual"`, `openSub` and `closeSub`), and only an item the
   pointer rests on opens it. Left to the browser it closed at the press of its own item.
@@ -118,6 +142,8 @@ Selectors for the Start menu begin with `StartMenu`.
 the fields show the last one. Try it on the bar and in the Start menu.
 
 **A file for the page:** also list it in `ASSETS` (`crates/host/src/server.rs`), or the final program won't serve it.
+
+**A text:** see Words.
 
 **A dependency:** only for the editor, bundled into a file in `ui/`. Nothing from the network at run time,
 except looking for a new version of Chisel (`update.rs`), which the user can turn off.
@@ -158,6 +184,26 @@ except looking for a new version of Chisel (`update.rs`), which the user can tur
   (`tray.rs`).
 - The genie effect (`genie.rs`) with plain DWM thumbnails, one for each slice, costs Windows more the more there are: 96 of
   them left ten frames a second. As visuals of DirectComposition they all move with one `Commit`, at the pace of the screen.
+- A window that opens is hidden with the cloak of Windows' virtual desktops (`away.rs`), as its picture stays alive under it.
+  Windows takes the cloak off a window that has just been made: put it on again at every frame until it stays.
+- The icons that grow (`extras.rs` in the tap) are expressions of the compositor: no code of ours runs as the pointer moves.
+  They move aside by little and not at all where the effect ends, or the first icon would leave the screen. XAML doesn't
+  know of those shifts, so a position read from `TransformToVisual` meanwhile is wrong: use `LayoutInformation`.
+- `SPI_SETWORKAREA` with a notice makes the bar put its own room back, even while it is hidden. Without one it stays.
+- The automation peer of the arrow of the hidden icons can be pressed itself; what its `GetPattern` returns can't.
+- The window of the hidden icons, moved to a monitor with another scale, keeps its old size: count it anew.
+- A call to COM inside a window hook lets other messages in, and the hook is entered again while it is still at work: a panic
+  there ends Chisel. Events wait in a list and are taken one at a time (`genie.rs`).
+- A window belongs to the button whose id (`Appid: …`) is its own, on the bar of its own monitor. Titles and order mislead, and
+  the button can come after the window: ask again meanwhile, and bend toward the answer.
+- The icon of Start is an animation (`AnimatedVisualPlayer`), which can't show a picture: with `icon` one of ours takes its
+  place under the same name (`fit_still`).
+- The rules of the page let in pictures of its own and `data:`, never `blob:`.
+- Windows' own mark is stretched and stays in the middle only because it has a width: a row of ours in its place has to be
+  centered. With a mark for each window the button keeps one background (`is_single`); Windows animates the margin that makes
+  room for the second, so nobody else can set it meanwhile.
+- A picture of a window takes a frame or two to show on the glass, and Windows tells of a new size once the screen shows it:
+  a photo taken then is of the wrong moment. What a transition needs is made before (`ready` and `held` in `zoom.rs`).
 - The drawing of the genie effect in the dashboard (`ui/genie.js`) follows the same curve as `genie.rs`: change them together.
 - Windows' animation of a window can't be stopped once it has begun (`DWMWA_TRANSITIONS_FORCEDISABLED` comes too late from
   the event). So it is off beforehand, and on again while the window is minimized and when Chisel leaves.
@@ -179,7 +225,7 @@ the code or in a commit may contain their e-mail address or the path of their fo
 
 1. `cargo test`, `cargo clippy --all-targets`, and `node --test` in `ui`.
 2. On the real bar: the change shows, and after `chisel stop` the bar is identical to before.
-3. Measure `chisel run`: about 2.5 MB of private memory and no CPU while idle. It must not load `winhttp.dll`.
+3. Measure `chisel run`: about 2.5 MB of private memory (6 with the genie effect and the bin) and no CPU while idle. It must not load `winhttp.dll`.
 4. Look at the editor in light, dark and narrow.
 5. Never overwrite `~/.chisel/style.css`: test with another file (`chisel dev other.css`).
 6. Never simulate keys or open the Start menu while the user is at the computer: their typing ends up there.
