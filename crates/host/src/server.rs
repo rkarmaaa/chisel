@@ -289,13 +289,16 @@ impl Hub {
             unused = if open { 0 } else { unused + 1 };
             // Longer at first: the browser may still be starting.
             if unused >= if seen { 4 } else { 24 } {
-                let mut light = std::process::Command::new(std::env::current_exe().unwrap_or_default());
+                let mut light = startup::another();
                 light.arg("run");
                 if self.options.custom_file {
                     light.arg(&self.options.file);
                 }
-                _ = light.spawn();
-                return;
+                // Without it the style would be gone, so then this one stays.
+                if light.spawn().is_ok() {
+                    return;
+                }
+                unused = 0;
             }
         }
     }
@@ -474,7 +477,7 @@ impl Hub {
             }
             // Never a path from the page: only the file being edited.
             ("POST", "/reveal") if own => {
-                let ok = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", self.options.file.display())).spawn().is_ok();
+                let ok = startup::apart("explorer.exe").raw_arg(format!("/select,\"{}\"", self.options.file.display())).spawn().is_ok();
                 reply(&stream, if ok { "200 OK" } else { "500 Internal Server Error" }, "text/plain", b"")
             }
             ("POST", "/quit") if own => {

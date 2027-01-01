@@ -2,7 +2,9 @@
 
 use chisel_core::say;
 use crate::bindings::*;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use windows_core::{HSTRING, PCWSTR, w};
 
 const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
@@ -85,6 +87,19 @@ pub fn stop_when_asked() {
         unsafe { WaitForSingleObject(event as HANDLE, u32::MAX) };
         quit();
     });
+}
+
+/// Another program, to be started with nothing of what this one reads from and writes to. Those can be of a terminal that
+/// was closed since, and then Windows doesn't start it at all.
+pub fn apart(program: impl AsRef<OsStr>) -> Command {
+    let mut c = Command::new(program);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c
+}
+
+/// Another Chisel.
+pub fn another() -> Command {
+    apart(std::env::current_exe().unwrap_or_default())
 }
 
 /// Ends Chisel. The tap notices and puts the taskbar back.

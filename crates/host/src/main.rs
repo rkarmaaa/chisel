@@ -190,8 +190,9 @@ fn run(args: &[String]) -> Result<(), String> {
         tray::Command::Update => update::accept(|| update::elsewhere("install")),
         // The editor asks this process to leave once it is up.
         tray::Command::Edit => {
-            let mut editor = std::process::Command::new(std::env::current_exe().unwrap_or_default());
-            _ = editor.arg("dev").args(&custom).spawn();
+            if let Err(e) = startup::another().arg("dev").args(&custom).spawn() {
+                tray::tell(&say!("The editor didn't open", "L'editor non si è aperto"), &e.to_string(), false);
+            }
         }
     });
 
@@ -207,7 +208,7 @@ fn look_for_updates() {
     if tray::is_paused() || !update::is_auto() || !update::is_installed() || !update::is_due() {
         return;
     }
-    if let Ok(mut child) = std::process::Command::new(std::env::current_exe().unwrap_or_default()).arg("update").spawn() {
+    if let Ok(mut child) = startup::another().arg("update").spawn() {
         _ = child.wait();
     }
 }

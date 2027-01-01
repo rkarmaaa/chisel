@@ -127,7 +127,7 @@ pub fn install(r: &Release, reopen: &str) -> Result<(), String> {
     }
     let setup = download(r)?;
     // The choices made since the first installation stay as they are.
-    std::process::Command::new(setup)
+    startup::apart(setup)
         .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/MERGETASKS=!autostart,!desktopicon"])
         .arg(format!("/REOPEN={reopen}"))
         .spawn()
