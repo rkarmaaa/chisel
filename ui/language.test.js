@@ -6,7 +6,7 @@ import { say } from './language.js';
 import { SYMBOLS } from './symbols.js';
 
 /** Words that are the same in both languages. */
-const SAME = /^(Chisel|Windows|CSS|Ctrl|Ctrl\+Shift\+C|--|Prettier|Dashboard|[\W\d]*)$/;
+const SAME = /^(Chisel|Windows|CSS|Alt|Ctrl|Ctrl\+Shift\+C|--|Prettier|Dashboard|[\W\d]*)$/;
 
 function everything() {
   const all = new Set(Object.values(SYMBOLS).map(([name]) => name));

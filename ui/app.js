@@ -329,6 +329,12 @@ $('compare').onkeyup = $('compare').onblur = () => {
   if ($('compare').ariaPressed === 'true') compare(false);
 };
 
+// While picking, Alt shows the distances: it mustn't open the menu of the browser too.
+for (const type of ['keydown', 'keyup']) {
+  addEventListener(type, (e) => {
+    if (e.key === 'Alt' && $('pick').ariaPressed === 'true') e.preventDefault();
+  });
+}
 addEventListener('keydown', (e) => {
   const key = e.key.toLowerCase();
   if (e.ctrlKey && (key === 'z' || key === 'y')) {

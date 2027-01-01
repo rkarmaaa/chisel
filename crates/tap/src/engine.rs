@@ -690,7 +690,7 @@ impl State {
     }
 
     /// Whether an element has something to see or, like XAML itself has it, at least a transparent background.
-    fn draws(&self, h: Handle) -> bool {
+    pub fn draws(&self, h: Handle) -> bool {
         match self.type_of(h) {
             "TextBlock" | "Image" | "FontIcon" => return true,
             _ if self.element::<IShape>(h).is_some() => return true,

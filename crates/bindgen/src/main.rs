@@ -119,6 +119,8 @@ const TAP: &[&str] = &[
     "GetAsyncKeyState", "SetWindowLongPtrW", "GWL_EXSTYLE",
     "LoadCursorW", "RegisterWindowMessageW", "SetForegroundWindow", "SetFocus", "SetTimer", "KillTimer", "GetDpiForWindow",
     "CreateSolidBrush", "OutputDebugStringW", "GetStockObject",
+    "BeginPaint", "EndPaint", "PAINTSTRUCT", "DrawTextW", "CreateFontW", "SetTextColor", "SetBkMode", "SelectObject", "DeleteObject",
+    "GetWindowLongPtrW", "GWLP_USERDATA",
     // Constants
     "S_OK", "E_POINTER", "E_NOTIMPL", "E_FAIL", "E_BOUNDS", "E_INVALIDARG", "CLASS_E_CLASSNOTAVAILABLE", "CLASS_E_NOAGGREGATION",
 ];

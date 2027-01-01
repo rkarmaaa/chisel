@@ -10,6 +10,7 @@ mod bindings;
 mod engine;
 mod extras;
 mod paint;
+mod gaps;
 mod picker;
 mod scene;
 mod search;

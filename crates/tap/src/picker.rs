@@ -2,11 +2,12 @@
 //!
 //! While picking, a nearly invisible window covers each taskbar, so that clicks reach
 //! Chisel instead of opening things. Holding Ctrl or Shift lets them through, to open the menu
-//! that has the element in it. No window of ours can lie over the Start menu, so there the cover
+//! that has the element in it, and Alt shows the space in and around it (`gaps.rs`). No window of ours can lie over the Start menu, so there the cover
 //! is an element of its own.
 
 use crate::bindings::*;
 use crate::engine::{self, State};
+use crate::gaps::{self, Gap};
 use crate::{guard, server, ui};
 use serde_json::json;
 use std::sync::Once;
@@ -20,6 +21,10 @@ pub struct Picker {
     hover: Option<u64>,
     /// Ctrl or Shift is down: the mouse belongs to Windows.
     open: bool,
+    /// Alt is down: the space around the element shows.
+    measuring: bool,
+    /// The windows that show it over the taskbar.
+    gaps: Vec<isize>,
     veil: Option<Veil>,
 }
 
@@ -28,6 +33,7 @@ struct Veil {
     panel: Panel,
     cover: UIElement,
     outline: FrameworkElement,
+    gaps: Vec<UIElement>,
     _events: [EventRevoker; 2],
 }
 
@@ -59,6 +65,7 @@ const SWP_NOACTIVATE_SHOW: u32 = 0x10 | 0x40;
 const SW_HIDE: i32 = 0;
 const VK_SHIFT: i32 = 0x10;
 const VK_CONTROL: i32 = 0x11;
+const VK_ALT: i32 = 0x12;
 const IDC_CROSS: usize = 32515;
 
 fn window(ex: u32, alpha: u8, class: PCWSTR) -> isize {
@@ -75,7 +82,7 @@ fn window(ex: u32, alpha: u8, class: PCWSTR) -> isize {
 fn register() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
-        for (name, color) in [(w!("ChiselCover"), 0), (w!("ChiselOutline"), 0x00ff_8a2e)] {
+        for (name, color) in [(w!("ChiselCover"), 0), (w!("ChiselOutline"), 0x00ff_8a2e), (w!("ChiselInside"), 0x004a_8a1a), (w!("ChiselAround"), 0x006e_1ed9)] {
             let class = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(cover_proc),
@@ -178,6 +185,11 @@ impl State {
                 self.point_at(None);
             }
         }
+        let measuring = down(VK_ALT) && !open;
+        if measuring != self.picker.measuring {
+            self.picker.measuring = measuring;
+            self.show_gaps();
+        }
         if self.picker.veil.is_none() {
             self.cover_windows();
         }
@@ -231,7 +243,7 @@ impl State {
         };
         let events = [cover.PointerMoved(on(false))?, cover.PointerReleased(on(true))?];
         panel.Children()?.Append(&cover)?;
-        self.picker.veil = Some(Veil { panel, cover, outline, _events: events });
+        self.picker.veil = Some(Veil { panel, cover, outline, gaps: vec![], _events: events });
         Ok(())
     }
 
@@ -263,7 +275,9 @@ impl State {
             }
         }
         self.picker.open = false;
+        self.picker.measuring = false;
         self.picker.hover = None;
+        self.show_gaps();
         self.highlight(&[]);
     }
 
@@ -296,6 +310,51 @@ impl State {
         }
     }
 
+    /// Shows the space in and around the element under the pointer while Alt is down, and takes it away otherwise.
+    fn show_gaps(&mut self) {
+        for hwnd in std::mem::take(&mut self.picker.gaps) {
+            unsafe { _ = DestroyWindow(hwnd as HWND) };
+        }
+        let children = self.picker.veil.as_ref().and_then(|v| v.cover.cast::<Panel>().ok()?.Children().ok());
+        if let (Some(v), Some(children)) = (&mut self.picker.veil, &children) {
+            for shape in v.gaps.drain(..) {
+                let mut at = 0;
+                if children.IndexOf(&shape, &mut at).unwrap_or(false) {
+                    _ = children.RemoveAt(at);
+                }
+            }
+        }
+        let Some(h) = self.picker.hover.filter(|_| self.picker.measuring) else { return };
+        let found = self.gaps(h);
+        if let (Some(v), Some(children)) = (&mut self.picker.veil, children) {
+            let from = v.cover.TransformToVisual(None).and_then(|t| t.TransformBounds(Rect::default())).unwrap_or_default();
+            // The numbers last, over all of the rest.
+            for number in [false, true] {
+                v.gaps.extend(found.iter().filter_map(|g| shape(g, number, from).ok()).filter(|s| children.Append(s).is_ok()));
+            }
+            return;
+        }
+        let Some((_, origin, scale)) = self.place(self.root_of(h)) else { return };
+        register();
+        for number in [false, true] {
+            for g in &found {
+                let r = if number { g.label } else { g.at };
+                let px = |n: f32| (n * scale).round() as i32;
+                let [x, y] = [origin.x + px(r.x), origin.y + px(r.y)];
+                let size = [px(r.width).max(1), px(r.height).max(1)];
+                let class = if g.inside { w!("ChiselInside") } else { w!("ChiselAround") };
+                let hwnd = window(WS_EX_TRANSPARENT, if number { 255 } else { 130 }, class);
+                unsafe {
+                    if number {
+                        _ = SetWindowLongPtrW(hwnd as HWND, GWLP_USERDATA, (g.size * 10.0).round() as isize);
+                    }
+                    _ = SetWindowPos(hwnd as HWND, HWND_TOPMOST as HWND, x, y, size[0], size[1], SWP_NOACTIVATE_SHOW);
+                }
+                self.picker.gaps.push(hwnd);
+            }
+        }
+    }
+
     /// The topmost element under a point on the screen.
     fn element_at(&self, p: POINT) -> Option<u64> {
         self.roots().into_iter().find_map(|root| {
@@ -322,6 +381,7 @@ impl State {
             } else {
                 self.highlight(&at.into_iter().collect::<Vec<_>>());
             }
+            self.show_gaps();
             server::emit(json!({ "t": "hover", "h": at.map(|h| h.to_string()) }));
         }
     }
@@ -341,12 +401,41 @@ impl State {
     }
 }
 
+/// A gap in the Start menu, or its number.
+fn shape(g: &Gap, number: bool, from: Rect) -> windows_core::Result<UIElement> {
+    let r = if number { g.label } else { g.at };
+    let border = Border::new()?;
+    let fill = Color { a: if number { 255 } else { 130 }, ..g.color() };
+    border.SetBackground(&SolidColorBrush::CreateInstanceWithColor(fill)?)?;
+    if number {
+        let text = TextBlock::new()?;
+        text.SetText(&g.text())?;
+        text.SetFontSize(11.0)?;
+        text.SetForeground(&SolidColorBrush::CreateInstanceWithColor(Color { a: 255, r: 255, g: 255, b: 255 })?)?;
+        let middle: FrameworkElement = text.cast()?;
+        middle.SetHorizontalAlignment(HorizontalAlignment::Center)?;
+        middle.SetVerticalAlignment(VerticalAlignment::Center)?;
+        border.SetChild(&text.cast::<UIElement>()?)?;
+    }
+    let e: FrameworkElement = border.cast()?;
+    e.SetHorizontalAlignment(HorizontalAlignment::Left)?;
+    e.SetVerticalAlignment(VerticalAlignment::Top)?;
+    e.SetMargin(Thickness { left: (r.x - from.x) as f64, top: (r.y - from.y) as f64, right: 0.0, bottom: 0.0 })?;
+    e.SetWidth(r.width as f64)?;
+    e.SetHeight(r.height as f64)?;
+    let shape: UIElement = e.cast()?;
+    shape.SetIsHitTestVisible(false)?;
+    Ok(shape)
+}
+
 unsafe extern "system" fn cover_proc(hwnd: HWND, message: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    const WM_PAINT: u32 = 0xf;
     const WM_MOUSEMOVE: u32 = 0x200;
     const WM_LBUTTONUP: u32 = 0x202;
     const WM_RBUTTONUP: u32 = 0x205;
     let mut p = POINT { x: l as i16 as i32, y: (l >> 16) as i16 as i32 };
     match message {
+        WM_PAINT => gaps::paint(hwnd),
         WM_MOUSEMOVE | WM_LBUTTONUP => guard((), || {
             unsafe { _ = ClientToScreen(hwnd, &mut p) };
             engine::with_state(|s| if message == WM_MOUSEMOVE { s.moved(p) } else { s.clicked(p) });
