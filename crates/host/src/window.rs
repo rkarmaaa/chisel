@@ -253,7 +253,13 @@ unsafe fn run(make: Make) {
         _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const dark).cast(), 4);
         // Without the title bar Windows has to lay the window out once more.
         _ = SetWindowPos(hwnd, none, 0, 0, 0, 0, (SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER) as u32);
-        _ = ShowWindow(hwnd, if maximized { SW_MAXIMIZE } else { SW_SHOWNORMAL });
+        let show = if maximized { SW_MAXIMIZE } else { SW_SHOWNORMAL };
+        _ = ShowWindow(hwnd, show);
+        // Of a program that was started hidden, as the light mode starts this one, Windows hides the first window whatever
+        // is asked. The second time it listens.
+        if !IsWindowVisible(hwnd).as_bool() {
+            _ = ShowWindow(hwnd, show);
+        }
         _ = SetForegroundWindow(hwnd);
         let folder = HSTRING::from(startup::home().unwrap_or_default().join("window").display().to_string());
         let done: IEnvironmentDone = EnvironmentDone.into();
