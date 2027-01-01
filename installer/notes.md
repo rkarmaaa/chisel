@@ -1,5 +1,11 @@
 Chisel speaks English and can have a window of its own, windows pour into the taskbar and grow to fill the screen, and the taskbar has a Recycle Bin.
 
+## Fixed in 0.5.2
+
+- **Chisel no longer crashes when the editor opens.** It could close at once, from its icon by the clock or when started, and then not open again
+- The editor opens from the icon also when Chisel was started from a terminal that has been closed since
+- The icon of the Start button is there also with two copies of Chisel in two folders
+
 ## Fixed in 0.5.1
 
 - **The window of the editor shows again.** In 0.5.0 it opened without being seen when Chisel was started by Windows or from its icon
@@ -24,7 +30,7 @@ Chisel speaks English and can have a window of its own, windows pour into the ta
 
 ## Install
 
-1. Download **Chisel-0.5.1-setup.exe** below and open it. It installs for your user only and needs no administrator. If you have an older version, install over it: your style and themes stay. Versions from 0.2.0 on can also update themselves.
+1. Download **Chisel-0.5.2-setup.exe** below and open it. It installs for your user only and needs no administrator. If you have an older version, install over it: your style and themes stay. Versions from 0.2.0 on can also update themselves.
 2. Windows may say it doesn't recognize the app, because the installer isn't signed. Choose **More info**, then **Run anyway**.
 3. The editor opens. Click something on the left and change it.
 

@@ -1,8 +1,8 @@
-; The Windows installer: iscc /DVersion=0.5.1 installer\chisel.iss, after `cargo build --release`.
+; The Windows installer: iscc /DVersion=0.5.2 installer\chisel.iss, after `cargo build --release`.
 ; It installs for the current user only, so it never asks for an administrator.
 
 #ifndef Version
-  #error Pass the version: iscc /DVersion=0.5.1 installer\chisel.iss
+  #error Pass the version: iscc /DVersion=0.5.2 installer\chisel.iss
 #endif
 
 [Setup]
