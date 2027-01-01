@@ -244,7 +244,7 @@ unsafe fn run(make: Make) {
         RegisterClassW(&class);
         let none = std::ptr::null_mut();
         let (at, maximized) = remembered();
-        let hwnd = CreateWindowExW(0, w!("ChiselEditor"), w!("Chisel"), WS_OVERLAPPEDWINDOW as u32, at.left, at.top, at.right - at.left, at.bottom - at.top, none, none.cast(), instance.cast(), none.cast());
+        let hwnd = CreateWindowExW(0, w!("ChiselEditor"), PCWSTR(HSTRING::from(crate::NAME).as_ptr()), WS_OVERLAPPEDWINDOW as u32, at.left, at.top, at.right - at.left, at.bottom - at.top, none, none.cast(), instance.cast(), none.cast());
         if hwnd.is_null() {
             return;
         }

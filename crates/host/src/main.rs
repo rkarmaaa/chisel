@@ -29,6 +29,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_core::{HSTRING, PCWSTR, w};
 
+/// A development build goes by another name, to be told apart from the one that is installed.
+pub const NAME: &str = if cfg!(debug_assertions) { "Chisel (Dev)" } else { "Chisel" };
+
 /// Where the editor answers, unless told otherwise.
 const PORT: u16 = 7411;
 

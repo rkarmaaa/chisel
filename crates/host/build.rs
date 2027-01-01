@@ -47,13 +47,14 @@ fn version() -> Vec<u8> {
     // Signature, structure version, file and product version, flags, Windows, a program.
     let fixed = [0xfeef_04bd, 0x1_0000, high, low, high, low, 0x3f, 0, 0x4_0004, 1, 0, 0, 0u32];
     let fixed: Vec<u8> = fixed.into_iter().flat_map(u32::to_le_bytes).collect();
+    let name = if std::env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some() { "Chisel (Dev)" } else { "Chisel" };
     let strings = [
         ("CompanyName", "rkarmaaa"),
-        ("FileDescription", "Chisel"),
+        ("FileDescription", name),
         ("FileVersion", &version),
         ("LegalCopyright", "© 2026 rkarmaaa, MIT license"),
         ("OriginalFilename", "chisel.exe"),
-        ("ProductName", "Chisel"),
+        ("ProductName", name),
         ("ProductVersion", &version),
     ];
     let strings: Vec<_> = strings.iter().map(|(k, v)| block(k, &utf16(v), true, &[])).collect();

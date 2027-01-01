@@ -2,6 +2,7 @@
 //! answers pages it served itself.
 
 use chisel_core::{lang, say};
+use crate::NAME;
 use crate::bindings::*;
 use crate::link::Link;
 use crate::tap::Target;
@@ -556,6 +557,7 @@ fn asset(stream: &TcpStream, kind: &str, name: &str, built_in: &str) -> std::io:
     if kind == "text/html" {
         // The page reads from here which language to speak, before it writes anything.
         let page = String::from_utf8_lossy(bytes).replacen("lang=\"en\"", &format!("lang=\"{}\"", lang::code()), 1);
+        let page = page.replace("<title>Chisel<", &format!("<title>{NAME}<")).replace("<h1>Chisel<", &format!("<h1>{NAME}<"));
         return reply(stream, "200 OK", kind, page.as_bytes());
     }
     reply(stream, "200 OK", kind, bytes)

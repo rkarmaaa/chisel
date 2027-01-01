@@ -135,7 +135,7 @@ fn show(action: i32, balloon: Option<(&str, &str)>) {
             hIcon: icon,
             ..Default::default()
         };
-        copy(&if is_paused() { say!("Chisel, paused", "Chisel, in pausa") } else { "Chisel".into() }, &mut d.szTip);
+        copy(&if is_paused() { say!("{}, paused", "{}, in pausa"; crate::NAME) } else { crate::NAME.into() }, &mut d.szTip);
         if let Some((title, text)) = balloon {
             d.uFlags |= NIF_INFO as u32;
             copy(title, &mut d.szInfoTitle);
