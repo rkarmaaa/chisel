@@ -1,5 +1,6 @@
 //! Starting with Windows, and handing over between two copies of Chisel.
 
+use chisel_core::say;
 use crate::bindings::*;
 use std::path::{Path, PathBuf};
 use windows_core::{HSTRING, PCWSTR, w};
@@ -13,7 +14,7 @@ const NOT_FOUND: i32 = 2;
 
 /// Chisel's own folder. Not AppData: apps installed as packages see a private copy of that.
 pub fn home() -> Result<PathBuf, String> {
-    Ok(PathBuf::from(std::env::var_os("USERPROFILE").ok_or("USERPROFILE non è definita")?).join(".chisel"))
+    Ok(PathBuf::from(std::env::var_os("USERPROFILE").ok_or_else(|| say!("USERPROFILE is not set", "USERPROFILE non è definita"))?).join(".chisel"))
 }
 
 pub fn is_on() -> bool {
@@ -41,7 +42,7 @@ pub fn set(on: bool) -> Result<(), String> {
 /// stays where it is, and updates replace it there.
 pub fn install() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let from = exe.parent().ok_or("Chisel non trova la sua cartella")?;
+    let from = exe.parent().ok_or_else(|| say!("Chisel can't find its own folder", "Chisel non trova la sua cartella"))?;
     if from.join("unins000.exe").exists() {
         return Ok(exe);
     }
@@ -49,7 +50,7 @@ pub fn install() -> Result<PathBuf, String> {
     if from != to {
         std::fs::create_dir_all(&to).map_err(|e| e.to_string())?;
         for name in ["chisel.exe", "chisel_tap.dll"] {
-            replace(&from.join(name), &to.join(name)).map_err(|e| format!("Non riesco a copiare {name}: {e}"))?;
+            replace(&from.join(name), &to.join(name)).map_err(|e| say!("I can't copy {name}: {e}", "Non riesco a copiare {name}: {e}"))?;
         }
     }
     Ok(to.join("chisel.exe"))

@@ -2,11 +2,12 @@
 //! style uses. Only the editor asks for them.
 
 use crate::bindings::*;
+use crate::programs;
 use chisel_core::png;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
-use windows_core::{HSTRING, Interface, PCWSTR, PWSTR};
+use windows_core::{HSTRING, Interface, PCWSTR, PWSTR, w};
 
 /// What a page needs to show a file: its type and its bytes.
 pub type Picture = (&'static str, Vec<u8>);
@@ -17,6 +18,35 @@ pub fn icon(name: &str) -> Option<Picture> {
     unsafe { _ = CoInitializeEx(std::ptr::null_mut(), 2) };
     let item = if name.contains(":\\") { item(name) } else { item(&format!("shell:AppsFolder\\{name}")).or_else(|| by_name(name)) };
     Some(("image/png", draw(&item?)?))
+}
+
+/// The bin as Windows draws it, `empty` or `full`. Who has given it other icons gets those.
+pub fn bin(state: &str) -> Option<Vec<u8>> {
+    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon");
+    let own = programs::text_of_user(key, &HSTRING::from(state));
+    let usual = format!(r"{}\System32\imageres.dll,{}", std::env::var("WINDIR").ok()?, if state == "full" { -54 } else { -55 });
+    own.and_then(|at| from_file(&at)).or_else(|| from_file(&usual))
+}
+
+/// An icon inside a program, as `C:\path\file.dll,-55`.
+fn from_file(at: &str) -> Option<Vec<u8>> {
+    const SIDE: i32 = 64;
+    let (path, number) = at.rsplit_once(',').unwrap_or((at, "0"));
+    let mut name = [0u16; 260];
+    for (to, c) in name[..259].iter_mut().zip(path.encode_utf16()) {
+        *to = c;
+    }
+    unsafe {
+        let mut icon = std::ptr::null_mut();
+        if PrivateExtractIconsW(PCWSTR(name.as_ptr()), number.trim().parse().ok()?, SIDE, SIDE, &mut icon, std::ptr::null_mut(), 1, 0) != 1 || icon.is_null() {
+            return None;
+        }
+        let mut parts = ICONINFO::default();
+        let ok = GetIconInfo(icon, &mut parts).as_bool();
+        _ = DestroyIcon(icon);
+        _ = DeleteObject(parts.hbmMask.cast());
+        if ok { read_bitmap(parts.hbmColor) } else { None }
+    }
 }
 
 fn item(path: &str) -> Option<IShellItem> {
@@ -64,9 +94,14 @@ fn all_apps() -> Option<HashMap<String, String>> {
 fn draw(item: &IShellItem) -> Option<Vec<u8>> {
     const SIZE_: i32 = 64;
     let mut bitmap = std::ptr::null_mut();
+    unsafe { item.cast::<IShellItemImageFactory>().ok()?.GetImage(SIZE { cx: SIZE_, cy: SIZE_ }, SIIGBF_ICONONLY, &mut bitmap).ok().ok()? };
+    read_bitmap(bitmap)
+}
+
+/// As a PNG. The bitmap goes.
+fn read_bitmap(bitmap: HBITMAP) -> Option<Vec<u8>> {
     let mut b = BITMAP::default();
     unsafe {
-        item.cast::<IShellItemImageFactory>().ok()?.GetImage(SIZE { cx: SIZE_, cy: SIZE_ }, SIIGBF_ICONONLY, &mut bitmap).ok().ok()?;
         GetObjectW(bitmap.cast(), size_of::<BITMAP>() as i32, (&raw mut b).cast());
         let (w, h) = (b.bmWidth, b.bmHeight);
         let mut pixels = vec![0u8; (w * h * 4) as usize];

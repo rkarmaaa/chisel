@@ -1,5 +1,6 @@
 //! The user's own themes: plain CSS files in `.chisel/themes`. Only the editor reads them.
 
+use chisel_core::say;
 use crate::startup;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -45,7 +46,7 @@ fn list_in(folder: &Path) -> Value {
 
 /// Writes over `file`, or makes a new one named after the theme. Returns the file's name.
 fn save_in(folder: &Path, m: &Value) -> Result<String, String> {
-    let css = m["css"].as_str().ok_or("Manca lo stile")?;
+    let css = m["css"].as_str().ok_or_else(|| say!("The style is missing", "Manca lo stile"))?;
     std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let file = match m["file"].as_str() {
         Some(f) => existing(folder, f)?,
@@ -57,20 +58,20 @@ fn save_in(folder: &Path, m: &Value) -> Result<String, String> {
                 .unwrap()
         }
     };
-    write(&folder.join(&file), css).map_err(|e| format!("Non riesco a salvare il tema: {e}"))?;
+    write(&folder.join(&file), css).map_err(|e| say!("I can't save the theme: {e}", "Non riesco a salvare il tema: {e}"))?;
     Ok(file)
 }
 
 fn delete_in(folder: &Path, m: &Value) -> Result<String, String> {
     let file = existing(folder, m["file"].as_str().unwrap_or(""))?;
-    std::fs::remove_file(folder.join(&file)).map_err(|e| format!("Non riesco a eliminare il tema: {e}"))?;
+    std::fs::remove_file(folder.join(&file)).map_err(|e| say!("I can't delete the theme: {e}", "Non riesco a eliminare il tema: {e}"))?;
     Ok(file)
 }
 
 /// Only names that are in the folder count, so none can lead elsewhere.
 fn existing(folder: &Path, file: &str) -> Result<String, String> {
     let found = std::fs::read_dir(folder).into_iter().flatten().flatten().any(|e| e.file_name().to_str() == Some(file));
-    if found && file.ends_with(".css") { Ok(file.into()) } else { Err("Questo tema non c'è più".into()) }
+    if found && file.ends_with(".css") { Ok(file.into()) } else { Err(say!("This theme is gone", "Questo tema non c'è più")) }
 }
 
 fn slug(name: &str) -> String {

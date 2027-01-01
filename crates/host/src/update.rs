@@ -1,6 +1,7 @@
 //! New versions, from the releases on GitHub. The light mode never comes here itself: once, a while after it starts, it
 //! runs `chisel update`, a process of its own that leaves as soon as it is done.
 
+use chisel_core::say;
 use crate::bindings::*;
 use crate::{startup, tray};
 use serde_json::{Value, json};
@@ -41,7 +42,7 @@ pub fn recall(name: &str) -> Value {
 pub fn remember(name: &str, value: Value) -> Result<(), String> {
     let mut m = memory();
     m[name] = value;
-    let file = file().ok_or("Non trovo la cartella di Chisel")?;
+    let file = file().ok_or_else(|| say!("I can't find Chisel's folder", "Non trovo la cartella di Chisel"))?;
     if let Some(folder) = file.parent() {
         _ = std::fs::create_dir_all(folder);
     }
@@ -83,7 +84,7 @@ pub fn is_installed() -> bool {
 /// The latest release, if it is newer than this one.
 pub fn check() -> Result<Option<Release>, String> {
     let answer = get("api.github.com", "/repos/rkarmaaa/chisel/releases/latest", 4 << 20)?;
-    let release = read(&serde_json::from_slice(&answer).map_err(|_| "GitHub ha risposto in un modo che non capisco")?)?;
+    let release = read(&serde_json::from_slice(&answer).map_err(|_| say!("GitHub answered in a way I don't understand", "GitHub ha risposto in un modo che non capisco"))?)?;
     _ = remember("checked", json!(now()));
     _ = remember("latest", json!(release.version));
     Ok(Some(release).filter(|r| is_newer(&r.version, VERSION)))
@@ -96,7 +97,7 @@ fn read(m: &Value) -> Result<Release, String> {
     let sha256 = of("digest").strip_prefix("sha256:").unwrap_or("").to_ascii_lowercase();
     let url = of("browser_download_url");
     if parse(&version).is_none() || !url.starts_with(DOWNLOADS) || sha256.len() != 64 {
-        return Err("L'ultima versione non ha un programma di installazione verificabile".into());
+        return Err(say!("The latest version has no installer that can be verified", "L'ultima versione non ha un programma di installazione verificabile"));
     }
     Ok(Release { version, path: url["https://github.com".len()..].into(), sha256 })
 }
@@ -110,19 +111,19 @@ pub fn download(r: &Release) -> Result<PathBuf, String> {
     }
     let bytes = get("github.com", &r.path, MAX_SIZE)?;
     if sha256(&bytes) != r.sha256 {
-        return Err("Il file scaricato non è quello pubblicato, quindi non lo installo".into());
+        return Err(say!("The downloaded file is not the published one, so I won't install it", "Il file scaricato non è quello pubblicato, quindi non lo installo"));
     }
     // Those of older versions are of no use any more.
     _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    std::fs::write(&path, bytes).map_err(|e| format!("Non riesco a salvare l'aggiornamento: {e}"))?;
+    std::fs::write(&path, bytes).map_err(|e| say!("I can't save the update: {e}", "Non riesco a salvare l'aggiornamento: {e}"))?;
     Ok(path)
 }
 
 /// Starts the installer, which closes Chisel, replaces it and opens it again as `reopen` says.
 pub fn install(r: &Release, reopen: &str) -> Result<(), String> {
     if !is_installed() {
-        return Err("Questa copia non viene dal programma di installazione: scarica la nuova versione da GitHub".into());
+        return Err(say!("This copy didn't come from the installer: download the new version from GitHub", "Questa copia non viene dal programma di installazione: scarica la nuova versione da GitHub"));
     }
     let setup = download(r)?;
     // The choices made since the first installation stay as they are.
@@ -131,7 +132,7 @@ pub fn install(r: &Release, reopen: &str) -> Result<(), String> {
         .arg(format!("/REOPEN={reopen}"))
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Non riesco ad aprire l'aggiornamento: {e}"))
+        .map_err(|e| say!("I can't open the update: {e}", "Non riesco ad aprire l'aggiornamento: {e}"))
 }
 
 /// `chisel update`: what the light mode does by itself.
@@ -166,8 +167,8 @@ pub fn ask(check: impl FnOnce() -> Result<(), String> + Send + 'static) {
     in_background(move || {
         check()?;
         match waiting() {
-            Some(v) => tray::tell(&format!("Chisel {v} è disponibile"), "Fai clic qui per aggiornare.", true),
-            None => tray::tell("Chisel è aggiornato", &format!("Hai la {VERSION}, la versione più recente."), false),
+            Some(v) => tray::tell(&say!("Chisel {v} is available", "Chisel {v} è disponibile"), &say!("Click here to update.", "Fai clic qui per aggiornare."), true),
+            None => tray::tell(&say!("Chisel is up to date", "Chisel è aggiornato"), &say!("You have {VERSION}, the latest version.", "Hai la {VERSION}, la versione più recente."), false),
         }
         Ok(())
     });
@@ -181,7 +182,7 @@ pub fn accept(install: impl FnOnce() -> Result<(), String> + Send + 'static) {
         return;
     }
     in_background(move || {
-        tray::tell("Aggiorno Chisel", "La barra torna com'era per qualche secondo.", false);
+        tray::tell(&say!("Updating Chisel", "Aggiorno Chisel"), &say!("The taskbar goes back to normal for a few seconds.", "La barra torna com'era per qualche secondo."), false);
         install()
     });
 }
@@ -192,7 +193,7 @@ fn in_background(work: impl FnOnce() -> Result<(), String> + Send + 'static) {
     }
     std::thread::spawn(move || {
         if let Err(why) = work() {
-            tray::tell("Aggiornamento non riuscito", &why, false);
+            tray::tell(&say!("The update failed", "Aggiornamento non riuscito"), &why, false);
         }
         BUSY.store(false, Ordering::Release);
     });
@@ -210,7 +211,7 @@ pub fn elsewhere(what: &str) -> Result<(), String> {
 pub fn command(what: Option<&str>) -> Result<(), String> {
     match what {
         Some("check") => check().map(|_| ()),
-        Some("install") => install(&check()?.ok_or("Non ci sono versioni nuove")?, "run"),
+        Some("install") => install(&check()?.ok_or_else(|| say!("There is no new version", "Non ci sono versioni nuove"))?, "run"),
         _ => run_quietly(),
     }
 }
@@ -246,7 +247,7 @@ impl Drop for Http {
 }
 
 fn offline() -> String {
-    "Non riesco a collegarmi a GitHub: controlla la connessione".into()
+    say!("I can't reach GitHub: check your connection", "Non riesco a collegarmi a GitHub: controlla la connessione")
 }
 
 /// A file from the web, over a connection that Windows checks. Redirects stay on HTTPS.
@@ -273,7 +274,7 @@ fn get(host: &str, path: &str, most: usize) -> Result<Vec<u8>, String> {
         let what = (WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER) as u32;
         ok(WinHttpQueryHeaders(request.0, what, PCWSTR::null(), (&raw mut status).cast(), &mut size, std::ptr::null_mut()))?;
         if status != 200 {
-            return Err(format!("GitHub ha risposto con l'errore {status}: riprova più tardi"));
+            return Err(say!("GitHub answered with error {status}: try again later", "GitHub ha risposto con l'errore {status}: riprova più tardi"));
         }
         let mut out = vec![];
         let mut part = vec![0u8; 64 << 10];
@@ -285,7 +286,7 @@ fn get(host: &str, path: &str, most: usize) -> Result<Vec<u8>, String> {
             }
             out.extend(&part[..read as usize]);
             if out.len() > most {
-                return Err("Il file da scaricare è più grande del previsto".into());
+                return Err(say!("The file to download is bigger than expected", "Il file da scaricare è più grande del previsto"));
             }
         }
     }

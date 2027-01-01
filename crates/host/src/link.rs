@@ -1,7 +1,8 @@
 //! A connection to the taskbar or the Start menu that outlives their restarts.
 
-use crate::accent;
+use crate::{accent, extras};
 use crate::tap::{self, ConnectError, Target};
+use chisel_core::lang;
 use serde_json::json;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -34,8 +35,13 @@ impl Link {
         self.out.lock().unwrap().as_ref().is_some_and(|out| out.send(message).is_ok())
     }
 
-    pub fn send_css(&self, css: &str) -> bool {
-        self.send(json!({ "t": "css", "text": accent::fill(css, &accent::read()), "start": self.target == Target::Start, "search": self.target == Target::Search }).to_string())
+    /// `plain` is the bar as Windows has it, without the bin and the rest either.
+    pub fn send_css(&self, css: &str, plain: bool) -> bool {
+        let extras = (self.target == Target::Taskbar && !plain).then(extras::wanted);
+        if let Some(picture) = extras.as_ref().and_then(|_| extras::bin_message()) {
+            self.send(picture);
+        }
+        self.send(json!({ "t": "css", "lang": lang::code(), "extras": extras, "text": accent::fill(css, &accent::read()), "start": self.target == Target::Start, "search": self.target == Target::Search }).to_string())
     }
 
     /// Connects, then passes on what the other side says until it goes away.

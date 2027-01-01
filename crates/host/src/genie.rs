@@ -1,23 +1,27 @@
-//! The genie effect: a window that is minimized pours into its button on the taskbar.
+//! The genie effect: a window that is minimized pours into its button on the taskbar, and comes out of it when it is
+//! opened or brought back.
 //!
 //! Nothing is copied and nothing is drawn here. Windows can show a live picture of a window in another: many of them, each
 //! of one slice, make a picture that bends, and the graphics card does the rest. Off, none of this runs; on, a thread
-//! sleeps until Windows says that a window was minimized.
+//! sleeps until Windows says that a window was minimized or has come to the front.
 //!
 //! Windows' own animation has to be off beforehand for each window, as nothing stops it once it has begun. It is back
-//! while the window is minimized, for when it returns, and when Chisel leaves.
+//! while the window is minimized, and when Chisel leaves. A window that opens is hidden for as long as its picture grows:
+//! the animation of Windows, which begins with next to nothing, goes on behind and nobody sees it.
 
+use chisel_core::say;
 use crate::bindings::*;
-use crate::update;
+use crate::away::{self, Away};
+use crate::glass::{Edge, Glass, between_edges, desk, functions, is_wanted, put, shift};
+use crate::{programs, update, zoom};
 use serde_json::{Value, json};
-use std::cell::RefCell;
-use std::collections::HashMap;
-use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use windows_core::{BOOL, HRESULT, Interface, PCSTR, PCWSTR, w};
+use windows_core::BOOL;
 
 const SLICES: usize = 40;
 /// Milliseconds the effect takes, unless the person chose otherwise, and what can be chosen.
@@ -38,13 +42,21 @@ const EVENT_RESTORED: u32 = 0x17;
 thread_local! {
     /// Windows that have just appeared, until they have settled.
     static NEW: RefCell<Vec<HWND>> = const { RefCell::new(vec![]) };
-    static GLASS: RefCell<Option<Glass>> = const { RefCell::new(None) };
+    /// Every window that has been seen: one that isn't here has just been opened.
+    static KNOWN: RefCell<HashSet<isize>> = RefCell::default();
+    /// What was heard and not looked at yet: the event, its window and when.
+    static WAITING: RefCell<VecDeque<(u32, HWND, u32)>> = RefCell::default();
+    static BUSY: Cell<bool> = const { Cell::new(false) };
+    pub static GLASS: RefCell<Option<Glass>> = const { RefCell::new(None) };
 }
 
 type Ask = Box<dyn Fn(String) -> bool + Send + Sync>;
 static ASK: OnceLock<Ask> = OnceLock::new();
-static ANSWER: Mutex<Option<Sender<Option<RECT>>>> = Mutex::new(None);
+/// Who waits for the place of the button of which window.
+static ANSWER: Mutex<Option<(isize, Sender<Place>)>> = Mutex::new(None);
 static THREAD: AtomicU32 = AtomicU32::new(0);
+/// Whether the thread is there for this too, and not only for windows that fill the screen.
+static ON: AtomicBool = AtomicBool::new(false);
 /// The windows whose own animation is off, and where each was seen last.
 static QUIET: Mutex<Option<HashMap<isize, RECT>>> = Mutex::new(None);
 
@@ -58,21 +70,78 @@ pub fn long() -> u64 {
 }
 
 pub fn set_long(ms: &str) -> Result<(), String> {
-    let ms = ms.parse().ok().filter(|n| LENGTHS.contains(n)).ok_or("La durata va da 100 a 1500 ms")?;
+    let ms = ms.parse().ok().filter(|n| LENGTHS.contains(n)).ok_or_else(|| say!("The duration goes from 100 to 1500 ms", "La durata va da 100 a 1500 ms"))?;
     update::remember("genieLong", json!(ms))
+}
+
+/// Games stay as they are, unless the person wants otherwise.
+pub fn skips_games() -> bool {
+    update::recall("genieGames") != false
+}
+
+/// The programs left alone, each with its file name and its title.
+pub fn skipped() -> Value {
+    Some(update::recall("genieSkipped")).filter(Value::is_array).unwrap_or_else(|| json!([]))
+}
+
+pub fn set_games(skip: bool) -> Result<(), String> {
+    update::remember("genieGames", json!(skip))?;
+    again();
+    Ok(())
+}
+
+pub fn set_skipped(list: &Value) -> Result<(), String> {
+    let list = list.as_array().filter(|l| l.len() <= 200).ok_or_else(|| say!("The list of apps isn't valid", "L'elenco delle app non è valido"))?;
+    let list: Vec<_> = list.iter().filter_map(|a| Some(json!({ "exe": a["exe"].as_str()?.to_lowercase(), "name": a["name"].as_str()? }))).collect();
+    update::remember("genieSkipped", json!(list))?;
+    again();
+    Ok(())
+}
+
+/// Looks at every window anew.
+pub fn again() {
+    stop();
+    run();
+}
+
+/// Whether an effect can go on: nobody has asked for it to end.
+pub fn goes_on() -> bool {
+    THREAD.load(Ordering::Acquire) != 0
+}
+
+/// Whether a window keeps the animation of Windows.
+fn skips(window: HWND) -> bool {
+    is_excluded(window) || skips_games() && fills_screen(window)
+}
+
+/// Whether it is of a program that was left out, or of a game.
+pub fn is_excluded(window: HWND) -> bool {
+    let Some(path) = programs::of(window) else { return false };
+    let name = programs::name(&path);
+    skipped().as_array().into_iter().flatten().any(|a| a["exe"].as_str().is_some_and(|e| e.eq_ignore_ascii_case(name))) || skips_games() && programs::is_game(&path)
+}
+
+/// Without a title and as big as the monitor: a game, or something that is watched.
+pub fn fills_screen(window: HWND) -> bool {
+    const WS_CAPTION: isize = 0xc0_0000;
+    let mut at = RECT::default();
+    let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        _ = GetWindowRect(window, &mut at);
+        _ = GetMonitorInfoW(MonitorFromRect(&at, 2), &mut screen);
+        at == screen.rcMonitor && GetWindowLongPtrW(window, GWL_STYLE) & WS_CAPTION != WS_CAPTION
+    }
 }
 
 /// `ask` sends a message to the taskbar, which knows where the buttons are.
 pub fn start(ask: impl Fn(String) -> bool + Send + Sync + 'static) {
     _ = ASK.set(Box::new(ask));
-    if is_on() {
-        run();
-    }
+    run();
 }
 
 pub fn set(on: bool) -> Result<(), String> {
     update::remember("genie", json!(on))?;
-    if on { run() } else { stop() }
+    again();
     Ok(())
 }
 
@@ -82,6 +151,8 @@ pub fn stop() {
     if thread != 0 {
         unsafe { _ = PostThreadMessageW(thread, WM_QUIT, 0, 0) };
     }
+    // Chisel can't leave while a window is hidden: the effect ends at once and shows it.
+    away::wait();
     for window in QUIET.lock().unwrap().take().unwrap_or_default().into_keys() {
         animate(window, true);
     }
@@ -89,23 +160,25 @@ pub fn stop() {
 
 /// Listens to what the taskbar says. Returns whether it was for here.
 pub fn hear(line: &str) -> bool {
-    if !line.ends_with(r#""t":"where"}"#) {
+    if !line.contains(r#""t":"where""#) {
         return false;
     }
-    let r = serde_json::from_str::<Value>(line).ok().and_then(|m| {
-        let n = |i: usize| m["r"][i].as_i64().map(|n| n as i32);
-        Some(RECT { left: n(0)?, top: n(1)?, right: n(2)?, bottom: n(3)? })
-    });
-    if let Some(answer) = ANSWER.lock().unwrap().take() {
-        _ = answer.send(r);
+    let Ok(m) = serde_json::from_str::<Value>(line) else { return false };
+    let n = |i: usize| m["r"][i].as_i64().map(|n| n as i32);
+    let at = (|| Some(RECT { left: n(0)?, top: n(1)?, right: n(2)?, bottom: n(3)? }))();
+    // An answer that comes late is for a window that no longer matters.
+    if let Some((_, answer)) = ANSWER.lock().unwrap().take_if(|(window, _)| m["window"] == *window) {
+        _ = answer.send(Place { at, sure: m["sure"] == true });
     }
     true
 }
 
+/// One thread for both effects, and none when neither is wanted.
 fn run() {
-    if THREAD.load(Ordering::Acquire) != 0 {
+    if goes_on() || !is_on() && !zoom::is_on() {
         return;
     }
+    ON.store(is_on(), Ordering::Release);
     *QUIET.lock().unwrap() = Some(HashMap::new());
     std::thread::spawn(|| unsafe {
         THREAD.store(GetCurrentThreadId(), Ordering::Release);
@@ -115,9 +188,15 @@ fn run() {
             THREAD.store(0, Ordering::Release);
             return;
         }
+        // For the part of Windows that hides windows.
+        _ = CoInitializeEx(std::ptr::null_mut(), 2);
         GLASS.set(glass);
-        let hooks = [EVENT_FOREGROUND, EVENT_MOVED, EVENT_MINIMIZED, EVENT_RESTORED].map(|e| SetWinEventHook(e, e, std::ptr::null_mut(), Some(heard), 0, 0, 0));
-        _ = EnumWindows(Some(each), 0);
+        let wanted: &[u32] = if is_on() { &[EVENT_FOREGROUND, EVENT_MOVED, EVENT_MINIMIZED, EVENT_RESTORED] } else { &[EVENT_FOREGROUND] };
+        let hooks: Vec<_> = wanted.iter().copied().map(|e| SetWinEventHook(e, e, std::ptr::null_mut(), Some(heard), 0, 0, 0)).collect();
+        if is_on() {
+            _ = EnumWindows(Some(each), 0);
+        }
+        zoom::look_at(GetForegroundWindow());
         let mut m = MSG::default();
         while GetMessageW(&mut m, std::ptr::null_mut(), 0, 0).as_bool() {
             if m.message == WM_TIMER {
@@ -128,19 +207,52 @@ fn run() {
         for hook in hooks {
             _ = UnhookWinEvent(hook);
         }
+        zoom::leave();
         GLASS.set(None);
     });
 }
 
 unsafe extern "system" fn each(window: HWND, _: LPARAM) -> BOOL {
     see(window);
+    KNOWN.with_borrow_mut(|k| _ = k.insert(window as isize));
     true.into()
 }
 
-unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, window: HWND, object: i32, _: i32, _: u32, time: u32) {
-    if object != 0 {
+/// What Windows says of its windows, for this effect and for the other. Hiding a window asks Windows for something, and
+/// while it answers it goes on telling: what it says then waits for the one before to be done.
+pub unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, window: HWND, object: i32, _: i32, _: u32, time: u32) {
+    if object != 0 && event != zoom::EVENT_HELD {
         return;
     }
+    WAITING.with_borrow_mut(|w| {
+        // Of the steps of a window on the move the last one is enough.
+        w.retain(|(e, ..)| *e != zoom::EVENT_PLACED || event != *e);
+        w.push_back((event, window, time));
+    });
+    if BUSY.replace(true) {
+        return;
+    }
+    while let Some((event, window, time)) = WAITING.with_borrow_mut(VecDeque::pop_front) {
+        if event == zoom::EVENT_PLACED {
+            zoom::placed(window, time);
+            continue;
+        }
+        if event == zoom::EVENT_HELD {
+            zoom::held();
+            continue;
+        }
+        if ON.load(Ordering::Acquire) {
+            happened(event, window, time);
+        }
+        // Afterwards, as it takes a moment that an opening window doesn't have.
+        if event == EVENT_FOREGROUND {
+            zoom::look_at(window);
+        }
+    }
+    BUSY.set(false);
+}
+
+fn happened(event: u32, window: HWND, time: u32) {
     match event {
         EVENT_MINIMIZED => GLASS.with_borrow_mut(|glass| {
             if let Some(glass) = glass {
@@ -151,12 +263,44 @@ unsafe extern "system" fn heard(_: HWINEVENTHOOK, event: u32, window: HWND, obje
             }
         }),
         EVENT_MOVED => see(window),
+        _ if is_opening(event, window) && unsafe { GetTickCount() }.wrapping_sub(time) < LATE && !skips(window) => {
+            GLASS.with_borrow_mut(|glass| {
+                if let Some(glass) = glass {
+                    _ = rise(glass, window);
+                    settle(glass, window);
+                }
+            });
+            see(window);
+        }
         // Its own animation first, whether it is new or coming back.
         _ => {
             NEW.with_borrow_mut(|new| new.push(window));
             unsafe { SetTimer(std::ptr::null_mut(), 0, OPENING, None) };
         }
     }
+}
+
+/// Whether this is a window that comes back, or one that was not there before.
+fn is_opening(event: u32, window: HWND) -> bool {
+    let known = KNOWN.with_borrow_mut(|known| {
+        // A program that hides its window instead of closing it opens it anew.
+        known.retain(|w| *w == window as isize || unsafe { IsWindow(*w as HWND).as_bool() && IsWindowVisible(*w as HWND).as_bool() });
+        !known.insert(window as isize)
+    });
+    (event == EVENT_RESTORED || !known) && can_minimize(window) && !is_cloaked(window)
+}
+
+/// Apps from the Store begin hidden, and so do windows on another desktop.
+pub fn is_cloaked(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    unsafe { _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED as u32, (&raw mut cloaked).cast(), 4) };
+    cloaked != 0
+}
+
+/// Whether it is there and is one of those that have a button on the bar.
+pub fn can_minimize(window: HWND) -> bool {
+    const WS_MINIMIZEBOX: isize = 0x20000;
+    unsafe { IsWindowVisible(window).as_bool() && !IsIconic(window).as_bool() && GetWindowLongPtrW(window, GWL_STYLE) & WS_MINIMIZEBOX != 0 }
 }
 
 /// Windows' own animation of one window. False for those of programs that run as administrator, which stay as they are.
@@ -167,20 +311,19 @@ fn animate(window: isize, on: bool) -> bool {
 
 /// Notes where a window is, if it is one that can be minimized.
 fn see(window: HWND) {
-    const WS_MINIMIZEBOX: isize = 0x20000;
-    let mut at = RECT::default();
-    unsafe {
-        let one = IsWindowVisible(window).as_bool() && !IsIconic(window).as_bool() && GetWindowLongPtrW(window, GWL_STYLE) & WS_MINIMIZEBOX != 0;
-        if !one || DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS as u32, (&raw mut at).cast(), size_of::<RECT>() as u32).is_err() {
-            return;
-        }
-    }
+    let Some(at) = can_minimize(window).then(|| frame_of(window)).flatten() else { return };
     let mut quiet = QUIET.lock().unwrap();
     let Some(quiet) = quiet.as_mut() else { return };
     quiet.retain(|w, _| unsafe { IsWindow(*w as HWND) }.as_bool());
-    if quiet.contains_key(&(window as isize)) || animate(window as isize, false) {
+    if quiet.contains_key(&(window as isize)) || !skips(window) && animate(window as isize, false) {
         quiet.insert(window as isize, at);
     }
+}
+
+/// Without the borders nobody sees.
+pub fn frame_of(window: HWND) -> Option<RECT> {
+    let mut at = RECT::default();
+    unsafe { DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS as u32, (&raw mut at).cast(), size_of::<RECT>() as u32) }.is_ok().then_some(at)
 }
 
 /// Where a window was, given the size of its picture: it can have been moved by the keyboard since it was seen.
@@ -210,14 +353,6 @@ fn ease(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// The left and right end of a slice, at its upper and its lower edge.
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct Edge {
-    left: f32,
-    right: f32,
-    y: f32,
-}
-
 /// Where the upper edge of a slice is at a moment from 0 to 1; the lower one is that of the next. First the window grows a
 /// neck that reaches the button, then runs down it.
 fn bend(from: &RECT, to: &RECT, time: f32, slice: usize) -> Edge {
@@ -231,194 +366,195 @@ fn bend(from: &RECT, to: &RECT, time: f32, slice: usize) -> Edge {
     Edge { left: between(from.left, to.left + inside, near), right: between(from.right, to.right - inside, near), y }
 }
 
-/// The matrix that takes a picture of `width` by `height` between two edges, as if seen in perspective. By rows.
-fn between_edges(width: f32, height: f32, up: Edge, down: Edge) -> [[f32; 4]; 4] {
-    let (above, below) = ((up.right - up.left).max(0.1), (down.right - down.left).max(0.1));
-    // How much farther away the lower edge is.
-    let far = above / below;
-    [
-        [above / width, 0.0, 0.0, 0.0],
-        [(down.left * far - up.left) / height, (down.y * far - up.y) / height, 0.0, (far - 1.0) / height],
-        [0.0, 0.0, 1.0, 0.0],
-        [up.left, up.y, 0.0, 1.0],
-    ]
-}
-
-type SharedVisual = unsafe extern "system" fn(HWND, HWND, u32, *const DWM_THUMBNAIL_PROPERTIES, *mut c_void, *mut *mut c_void, *mut HTHUMBNAIL) -> HRESULT;
-type SourceSize = unsafe extern "system" fn(HWND, BOOL, *mut SIZE) -> HRESULT;
-
-type Function = unsafe extern "system" fn() -> isize;
-
-/// Two functions that Windows uses for its own previews, and has only by number.
-fn functions() -> Option<(SharedVisual, SourceSize)> {
-    const SHARED_VISUAL: usize = 147;
-    const SOURCE_SIZE: usize = 162;
-    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x800;
-    unsafe {
-        let dwm = LoadLibraryExW(w!("dwmapi.dll"), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
-        let find = |number: usize| GetProcAddress(dwm, PCSTR(number as _));
-        let make = std::mem::transmute::<Function, SharedVisual>(find(SHARED_VISUAL)?);
-        Some((make, std::mem::transmute::<Function, SourceSize>(find(SOURCE_SIZE)?)))
-    }
-}
-
-/// The glass over the screen, hidden until a window is minimized, with what is on it.
-struct Glass {
-    window: HWND,
-    device: IDCompositionDesktopDevice,
-    root: IDCompositionVisual2,
-    /// Its picture stays until this goes.
-    _target: IDCompositionTarget,
-    slices: Vec<Slice>,
-}
-
-struct Slice {
-    picture: HTHUMBNAIL,
-    visual: IDCompositionVisual2,
-    matrix: IDCompositionMatrixTransform3D,
-}
-
-impl Drop for Slice {
-    fn drop(&mut self) {
-        unsafe { _ = DwmUnregisterThumbnail(self.picture) };
-    }
-}
-
-impl Drop for Glass {
-    fn drop(&mut self) {
-        self.slices.clear();
-        unsafe { _ = DestroyWindow(self.window) };
-    }
-}
-
-impl Glass {
-    fn new() -> Option<Self> {
-        unsafe {
-            let none: HWND = std::ptr::null_mut();
-            // No surface of its own, nothing to click, never in front of the person.
-            let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
-            let mut device = none.cast();
-            DCompositionCreateDevice2(none.cast(), &IDCompositionDesktopDevice::IID, &mut device).ok().ok()?;
-            let device = IDCompositionDesktopDevice::from_raw(device);
-            let root = device.CreateVisual().ok()?;
-            // Soft edges would let what is behind show between one slice and the next.
-            root.SetBorderMode(DCOMPOSITION_BORDER_MODE_HARD).ok().ok()?;
-            let window = CreateWindowExW(style as u32, w!("Static"), PCWSTR::null(), WS_POPUP, 0, 0, 0, 0, none, none.cast(), none.cast(), none.cast());
-            let target = device.CreateTargetForHwnd(window, true).ok()?;
-            target.SetRoot(&root).ok().ok()?;
-            _ = device.Commit();
-            Some(Self { window, device, root, _target: target, slices: vec![] })
-        }
-    }
-
-    /// Adds the slice of a window that goes from one row to another.
-    fn add(&mut self, of: HWND, make: SharedVisual, width: i32, from: i32, to: i32) -> Option<()> {
-        const ENABLE_3D: u32 = 0x400_0000;
-        let p = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: (DWM_TNP_RECTDESTINATION | DWM_TNP_RECTSOURCE | DWM_TNP_VISIBLE) as u32 | ENABLE_3D,
-            rcDestination: RECT { left: 0, top: 0, right: width, bottom: to - from },
-            rcSource: RECT { left: 0, top: from, right: width, bottom: to },
-            fVisible: true.into(),
-            ..Default::default()
-        };
-        unsafe {
-            let (mut visual, mut picture) = (std::ptr::null_mut(), std::ptr::null_mut());
-            make(self.window, of, 2, &p, self.device.as_raw(), &mut visual, &mut picture).ok().ok()?;
-            let visual = IDCompositionVisual2::from_raw(visual);
-            let matrix = self.device.CreateMatrixTransform3D().ok()?;
-            visual.SetEffect(&matrix).ok().ok()?;
-            self.root.AddVisual(&visual, false, None).ok().ok()?;
-            self.slices.push(Slice { picture, visual, matrix });
-        }
-        Some(())
-    }
-
-    /// Puts all of them in place, in a single frame.
-    fn bend(&self, from: &RECT, to: &RECT, time: f32, size: SIZE) {
-        for (i, slice) in self.slices.iter().enumerate() {
-            let (up, mut down) = (bend(from, to, time, i), bend(from, to, time, i + 1));
-            // A little over the next one, or what is behind would show between the two.
-            down.y += 1.5;
-            put(&slice.matrix, between_edges(size.cx as f32, (row(size, i + 1) - row(size, i)) as f32, up, down));
-        }
-        unsafe { _ = self.device.Commit() };
-    }
-}
-
 /// The first row of a slice.
 fn row(size: SIZE, slice: usize) -> i32 {
     size.cy * slice as i32 / SLICES as i32
 }
 
-fn put(matrix: &IDCompositionMatrixTransform3D, m: [[f32; 4]; 4]) {
-    // The same sixteen numbers, one after the other.
-    unsafe { _ = matrix.SetMatrix((&raw const m).cast()) };
+/// Puts all of them in place, in a single frame.
+fn bend_all(glass: &Glass, from: &RECT, to: &RECT, time: f32, size: SIZE) {
+    for (i, slice) in glass.slices.iter().enumerate() {
+        let (up, mut down) = (bend(from, to, time, i), bend(from, to, time, i + 1));
+        // A little over the next one, or what is behind would show between the two.
+        down.y += 1.5;
+        put(&slice.matrix, between_edges(size.cx as f32, (row(size, i + 1) - row(size, i)) as f32, up, down));
+    }
+    unsafe { _ = glass.device.Commit() };
 }
 
-/// Asks the taskbar where the button of a window is.
-fn ask_button(window: HWND) -> Option<Receiver<Option<RECT>>> {
-    let (tx, rx) = channel();
-    *ANSWER.lock().unwrap() = Some(tx);
-    ASK.get()?(json!({ "t": "where", "window": window as isize }).to_string()).then_some(rx)
+/// What the taskbar answers: where a button is, or where it is going to be if it isn't there yet.
+struct Place {
+    at: Option<RECT>,
+    sure: bool,
+}
+
+/// The button a window goes to or comes from. The bar makes the one of a program just started a little after its window,
+/// and moves the others aside, so it is asked again while the window is on its way, which bends towards the answer.
+struct Aim {
+    window: HWND,
+    desk: [i32; 4],
+    /// Where the window heads now, and where it has to arrive.
+    to: RECT,
+    goal: RECT,
+    sure: bool,
+    answer: Option<Receiver<Place>>,
+    asked: Instant,
+}
+
+impl Aim {
+    fn new(window: HWND, from: &RECT, desk: [i32; 4]) -> Self {
+        let to = below(from, &desk);
+        let mut aim = Self { window, desk, to, goal: to, sure: false, answer: None, asked: Instant::now() };
+        aim.ask();
+        aim
+    }
+
+    fn ask(&mut self) {
+        let (tx, rx) = channel();
+        *ANSWER.lock().unwrap() = Some((self.window as isize, tx));
+        let m = json!({ "t": "where", "window": self.window as isize, "app": away::app_of(self.window), "title": programs::title_of(self.window) });
+        self.asked = Instant::now();
+        self.answer = ASK.get().is_some_and(|ask| ask(m.to_string())).then_some(rx);
+    }
+
+    fn take(&mut self, place: Place) {
+        self.answer = None;
+        // Once it is known, a guess doesn't change it.
+        if let Some(mut at) = place.at.filter(|_| place.sure || !self.sure) {
+            if !place.sure && programs::is_bar_centered() {
+                // One more app moves them all by half.
+                let half = (at.right - at.left) / 2;
+                (at.left, at.right) = (at.left - half, at.right - half);
+            }
+            self.goal = shift(&self.desk, at);
+            self.sure = place.sure;
+        }
+    }
+
+    /// Before the first frame: waits for an answer, for a moment.
+    fn settle(&mut self, long: Duration) {
+        if let Some(place) = self.answer.as_ref().and_then(|a| a.recv_timeout(long.saturating_sub(self.asked.elapsed())).ok()) {
+            self.take(place);
+        }
+        self.to = self.goal;
+    }
+
+    /// At every frame.
+    fn follow(&mut self) {
+        const AGAIN: Duration = Duration::from_millis(60);
+        if let Some(place) = self.answer.as_ref().and_then(|a| a.try_recv().ok()) {
+            self.take(place);
+        } else if self.asked.elapsed() > AGAIN {
+            self.ask();
+        }
+        let near = |a: i32, b: i32| if (b - a).abs() < 4 { b } else { a + (b - a) / 4 };
+        let (to, goal) = (self.to, self.goal);
+        self.to = RECT { left: near(to.left, goal.left), top: near(to.top, goal.top), right: near(to.right, goal.right), bottom: near(to.bottom, goal.bottom) };
+    }
+}
+
+// ---- The effect -------------------------------------------------------------------------------
+
+/// Where the button goes when there is none: below the middle of the window.
+fn below(from: &RECT, desk: &[i32; 4]) -> RECT {
+    let middle = (from.left + from.right) / 2;
+    RECT { left: middle - 24, top: desk[3] - 48, right: middle + 24, bottom: desk[3] }
+}
+
+/// The way back: a window comes out of its button.
+fn rise(glass: &mut Glass, window: HWND) -> Option<()> {
+    if !is_wanted() {
+        return None;
+    }
+    let (make, size_of) = functions()?;
+    let away = Away::new(window)?;
+    let desk = desk();
+    let mut size = SIZE::default();
+    unsafe { size_of(window, false.into(), &mut size) }.ok().ok()?;
+    let from = shift(&desk, place(window, frame_of(window)?, (size.cx, size.cy)));
+    let mut aim = Aim::new(window, &from, desk);
+    for i in 0..SLICES {
+        glass.add(window, make, size.cx, row(size, i), row(size, i + 1))?;
+    }
+    aim.settle(Duration::from_millis(100));
+    if !is_cloaked(window) {
+        away.hide();
+    }
+    bend_all(glass, &from, &aim.to, 1.0, size);
+    let long = long() as f32 / 1000.0;
+    unsafe {
+        glass.show(&desk);
+        let start = Instant::now();
+        while goes_on() && IsWindow(window).as_bool() && !IsIconic(window).as_bool() {
+            let time = start.elapsed().as_secs_f32() / long;
+            if time >= 1.0 {
+                break;
+            }
+            if !is_cloaked(window) {
+                away.hide();
+            }
+            aim.follow();
+            bend_all(glass, &from, &aim.to, 1.0 - time, size);
+            _ = DwmFlush();
+        }
+        bend_all(glass, &from, &aim.to, 0.0, size);
+        // The window is there again before its picture goes.
+        drop(away);
+        _ = DwmFlush();
+        _ = DwmFlush();
+    }
+    Some(())
 }
 
 fn pour(glass: &mut Glass, window: HWND) -> Option<()> {
-    // Whoever has turned off the animations of Windows wants none of this either.
-    const SPI_GETANIMATION: u32 = 0x48;
-    let mut wanted = [8u32, 1];
-    unsafe { _ = SystemParametersInfoW(SPI_GETANIMATION, 8, wanted.as_mut_ptr().cast(), 0) };
-    if wanted[1] == 0 {
+    if !is_wanted() {
         return None;
     }
     let seen = *QUIET.lock().unwrap().as_ref()?.get(&(window as isize))?;
     let (make, size_of) = functions()?;
     unsafe {
-        let desk = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|n| GetSystemMetrics(n));
-        let shift = |r: RECT| RECT { left: r.left - desk[0], right: r.right - desk[0], top: r.top - desk[1], bottom: r.bottom - desk[1] };
+        let desk = desk();
         let mut size = SIZE::default();
         size_of(window, false.into(), &mut size).ok().ok()?;
-        let from = shift(place(window, seen, (size.cx, size.cy)));
+        let from = shift(&desk, place(window, seen, (size.cx, size.cy)));
         // All of it where it was, at once: it must not leave the screen while the rest is made ready.
         glass.add(window, make, size.cx, 0, size.cy)?;
         let whole = glass.slices.pop()?;
         let edge = |y: i32| Edge { left: from.left as f32, right: from.right as f32, y: y as f32 };
         put(&whole.matrix, between_edges(size.cx as f32, size.cy as f32, edge(from.top), edge(from.bottom)));
         _ = glass.device.Commit();
-        _ = SetWindowPos(glass.window, HWND_TOPMOST, desk[0], desk[1], desk[2], desk[3], (SWP_NOACTIVATE | SWP_SHOWWINDOW) as u32);
+        glass.show(&desk);
         // The button is looked for meanwhile. Without one, below the middle of the window.
-        let button = ask_button(window);
+        let mut aim = Aim::new(window, &from, desk);
         for i in 0..SLICES {
             glass.add(window, make, size.cx, row(size, i), row(size, i + 1))?;
         }
-        let middle = (from.left + from.right) / 2;
-        let below = RECT { left: middle - 24, top: desk[3] - 48, right: middle + 24, bottom: desk[3] };
-        let to = button.and_then(|b| b.recv_timeout(Duration::from_millis(80)).ok()?).map_or(below, shift);
+        aim.settle(Duration::from_millis(100));
+        bend_all(glass, &from, &aim.to, 0.0, size);
+        // The slices take a frame or two to show, and lie exactly over the whole until then.
+        _ = DwmFlush();
+        _ = DwmFlush();
         _ = glass.root.RemoveVisual(&whole.visual);
-        glass.bend(&from, &to, 0.0, size);
         drop(whole);
         let long = long() as f32 / 1000.0;
         let start = Instant::now();
         // Not while the window is already back.
-        while THREAD.load(Ordering::Acquire) != 0 && IsIconic(window).as_bool() {
+        while goes_on() && IsIconic(window).as_bool() {
             let time = start.elapsed().as_secs_f32() / long;
             if time >= 1.0 {
                 break;
             }
-            glass.bend(&from, &to, time, size);
+            aim.follow();
+            bend_all(glass, &from, &aim.to, time, size);
             _ = DwmFlush();
         }
     }
     Some(())
 }
 
-/// Clears the glass, however far the effect got, and lets the window come back the way Windows has it.
+/// Clears the glass and lets the window come back the way Windows has it.
 fn settle(glass: &mut Glass, window: HWND) {
-    unsafe {
-        _ = ShowWindow(glass.window, SW_HIDE);
-        _ = glass.root.RemoveAllVisuals();
-        glass.slices.clear();
-        _ = glass.device.Commit();
-    }
+    glass.clear();
     if let Some(quiet) = QUIET.lock().unwrap().as_mut()
         && quiet.remove(&(window as isize)).is_some()
     {

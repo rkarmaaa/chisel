@@ -1,10 +1,11 @@
 //! The development server behind the inspector. It only listens on this computer, and only
 //! answers pages it served itself.
 
+use chisel_core::{lang, say};
 use crate::bindings::*;
 use crate::link::Link;
 use crate::tap::Target;
-use crate::{accent, genie, pictures, startup, themes, tray, update};
+use crate::{accent, extras, genie, pictures, programs, startup, themes, tray, update, window, zoom};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -13,7 +14,6 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
-use windows_core::{HSTRING, PCWSTR, w};
 
 macro_rules! assets {
     ($($name:literal $kind:literal),* $(,)?) => {
@@ -27,6 +27,13 @@ const ASSETS: &[(&str, &str, &str)] = assets![
     "app-preview.js" "text/javascript",
     "backdrops.js" "text/javascript",
     "genie.js" "text/javascript",
+    "drawings.js" "text/javascript",
+    "slider.js" "text/javascript",
+    "features.js" "text/javascript",
+    "language.js" "text/javascript",
+    "it.js" "text/javascript",
+    "settings.js" "text/javascript",
+    "search-panel.js" "text/javascript",
     "home.js" "text/javascript",
     "catalog.js" "text/javascript",
     "code.js" "text/javascript",
@@ -76,7 +83,7 @@ pub fn run(options: Options) -> Result<(), String> {
     let listener = loop {
         match TcpListener::bind(("127.0.0.1", port)) {
             Ok(l) => break l,
-            Err(e) if start.elapsed() > Duration::from_secs(3) => return Err(format!("La porta {port} non è disponibile: {e}")),
+            Err(e) if start.elapsed() > Duration::from_secs(3) => return Err(say!("Port {port} isn't available: {e}", "La porta {port} non è disponibile: {e}")),
             Err(_) => std::thread::sleep(Duration::from_millis(100)),
         }
     };
@@ -94,7 +101,7 @@ pub fn run(options: Options) -> Result<(), String> {
         search: Link::new(Target::Search),
         pages: Mutex::default(),
         css: Mutex::new(css),
-        status: Mutex::new(json!({ "t": "status", "ok": false, "message": "Mi collego alla barra" })),
+        status: Mutex::new(json!({ "t": "status", "ok": false, "message": say!("Connecting to Windows", "Mi collego a Windows") })),
         newer: Mutex::default(),
     });
     let url = format!("http://localhost:{port}/");
@@ -106,11 +113,9 @@ pub fn run(options: Options) -> Result<(), String> {
         let hub = hub.clone();
         std::thread::spawn(move || work(&hub));
     }
-    let show = move || {
-        let url = HSTRING::from(&url);
-        let none = PCWSTR::null();
-        unsafe { ShellExecuteW(std::ptr::null_mut(), w!("open"), PCWSTR(url.as_ptr()), none, none, 1) };
-    };
+    let shown = hub.clone();
+    window::start(move |on| shown.broadcast(&json!({ "t": "window", "maximized": on }).to_string()));
+    let show = move || programs::open_editor(&url);
     if open {
         show();
     }
@@ -119,7 +124,7 @@ pub fn run(options: Options) -> Result<(), String> {
     let paused = hub.clone();
     tray::start(move |c| match c {
         tray::Command::Edit => show(),
-        tray::Command::Pause => paused.send_css(),
+        tray::Command::Pause | tray::Command::Bin => paused.send_css(),
         tray::Command::Check => {
             let hub = paused.clone();
             update::ask(move || hub.find_update());
@@ -168,7 +173,8 @@ impl Hub {
 
     fn send(&self, message: &Value) -> bool {
         match message["t"].as_str() {
-            Some("css") => self.send_both(message["text"].as_str().unwrap_or("")),
+            // Only to compare with the bar as Windows draws it.
+            Some("css") => self.send_both(message["text"].as_str().unwrap_or(""), message["plain"] == true),
             _ if message["start"] == true => self.start.send(message.to_string()),
             _ => self.bar.send(message.to_string()),
         }
@@ -176,29 +182,29 @@ impl Hub {
 
     fn send_css(&self) {
         let css = if tray::is_paused() { String::new() } else { self.css.lock().unwrap().clone() };
-        self.send_both(&css);
+        self.send_both(&css, tray::is_paused());
     }
 
-    fn send_both(&self, css: &str) -> bool {
-        self.start.send_css(css);
-        self.search.send_css(css);
-        self.bar.send_css(css)
+    fn send_both(&self, css: &str, plain: bool) -> bool {
+        self.start.send_css(css, plain);
+        self.search.send_css(css, plain);
+        self.bar.send_css(css, plain)
     }
 
     /// Explorer can restart at any time; the style comes back with it.
     fn keep_connected(&self) {
         loop {
             let ready = || {
-                self.set_status(true, "Collegato alla barra");
+                self.set_status(true, &say!("Connected to Windows", "Collegato a Windows"));
                 self.send_css();
             };
             let on_line = |line: &str| {
-                if !genie::hear(line) {
+                if !extras::hear(line) {
                     self.broadcast(line);
                 }
             };
             match self.bar.hold(ready, on_line) {
-                Ok(()) => self.set_status(false, "Explorer si è chiuso, aspetto che torni"),
+                Ok(()) => self.set_status(false, &say!("Explorer closed, waiting for it to come back", "Explorer si è chiuso, aspetto che torni")),
                 Err(e) => self.set_status(false, &e.message),
             }
             std::thread::sleep(Duration::from_secs(1));
@@ -260,9 +266,9 @@ impl Hub {
             "check" => self.find_update(),
             "install" => {
                 let newer = self.newer.lock().unwrap().clone();
-                update::install(&newer.ok_or("Non ci sono versioni nuove")?, "editor")
+                update::install(&newer.ok_or_else(|| say!("There is no new version", "Non ci sono versioni nuove"))?, "editor")
             }
-            _ => Err("Richiesta sconosciuta".into()),
+            _ => Err(say!("Unknown request", "Richiesta sconosciuta")),
         }
     }
 
@@ -367,6 +373,7 @@ impl Hub {
                 let found = match kind {
                     "icon" => pictures::icon(&name),
                     "file" => pictures::file(&name),
+                    "bin" => pictures::bin(if name == "full" { "full" } else { "empty" }).map(|png| ("image/png", png)),
                     "wallpaper" => pictures::wallpaper(),
                     _ => None,
                 };
@@ -379,7 +386,11 @@ impl Hub {
                 Ok(()) => reply(&stream, "200 OK", "application/json", self.about_updates().to_string().as_bytes()),
                 Err(e) => reply(&stream, "500 Internal Server Error", "text/plain", e.as_bytes()),
             },
-            ("GET", _) => match ASSETS.iter().find(|(name, ..)| path == *name || path == "/" && *name == "/index.html") {
+            ("GET", "/genie/apps") if own => {
+                let apps: Vec<_> = programs::open().into_iter().map(|(exe, name)| json!({ "exe": exe, "name": name })).collect();
+                reply(&stream, "200 OK", "application/json", json!(apps).to_string().as_bytes())
+            }
+            ("GET", _) => match ASSETS.iter().find(|(name, ..)| path == *name || path.split('?').next() == Some("/") && *name == "/index.html") {
                 Some((name, kind, built_in)) => asset(&stream, kind, name, built_in),
                 None => reply(&stream, "404 Not Found", "text/plain", b""),
             },
@@ -401,7 +412,7 @@ impl Hub {
             }
             ("POST", image) if own && image.starts_with("/image/") => {
                 if length > MAX_IMAGE {
-                    return reply(&stream, "413 Content Too Large", "text/plain", "L'immagine supera i 32 MB".as_bytes());
+                    return reply(&stream, "413 Content Too Large", "text/plain", say!("The picture is over 32 MB", "L'immagine supera i 32 MB").as_bytes());
                 }
                 let mut body = vec![0; length];
                 input.read_exact(&mut body)?;
@@ -410,15 +421,55 @@ impl Hub {
                     Err(e) => reply(&stream, "400 Bad Request", "text/plain", e.as_bytes()),
                 }
             }
-            ("POST", "/autostart/on" | "/autostart/off" | "/genie/on" | "/genie/off") if own => {
-                let set = if path.starts_with("/genie") { genie::set } else { startup::set };
+            ("POST", "/autostart/on" | "/autostart/off" | "/genie/on" | "/genie/off" | "/games/on" | "/games/off" | "/window/on" | "/window/off" | "/zoom/on" | "/zoom/off") if own => {
+                let set = match path.split('/').nth(1) {
+                    Some("genie") => genie::set,
+                    Some("zoom") => zoom::set,
+                    Some("games") => genie::set_games,
+                    Some("window") => |on| update::remember("window", json!(on)),
+                    _ => startup::set,
+                };
                 let done = set(path.ends_with("on"));
                 let ok = done.is_ok();
                 reply(&stream, if ok { "200 OK" } else { "500 Internal Server Error" }, "text/plain", done.err().unwrap_or_default().as_bytes())
             }
-            ("POST", length) if own && length.starts_with("/genie/long/") => {
-                let done = genie::set_long(&length["/genie/long/".len()..]);
+            ("POST", length) if own && (length.starts_with("/genie/long/") || length.starts_with("/zoom/long/")) => {
+                let (_, ms) = length.rsplit_once('/').unwrap_or_default();
+                let done = if length.starts_with("/zoom") { zoom::set_long(ms) } else { genie::set_long(ms) };
                 reply(&stream, if done.is_ok() { "200 OK" } else { "400 Bad Request" }, "text/plain", done.err().unwrap_or_default().as_bytes())
+            }
+            ("POST", what) if own && length <= MAX_BODY && (what == "/genie/skip" || what.starts_with("/extras/")) => {
+                let mut body = vec![0; length];
+                input.read_exact(&mut body)?;
+                let value = serde_json::from_slice(&body).unwrap_or_default();
+                let done = match what.strip_prefix("/extras/") {
+                    Some(name) => extras::set(name, &value).inspect(|()| {
+                        tray::set_paused(false);
+                        self.send_css();
+                    }),
+                    None => genie::set_skipped(&value),
+                };
+                reply(&stream, if done.is_ok() { "200 OK" } else { "400 Bad Request" }, "text/plain", done.err().unwrap_or_default().as_bytes())
+            }
+            ("POST", "/language/en" | "/language/it") if own => {
+                let code = &path["/language/".len()..];
+                let done = update::remember("language", json!(code));
+                lang::set(code);
+                // What is said only once is said again.
+                let ok = self.status.lock().unwrap()["ok"] == true;
+                if ok {
+                    self.set_status(true, &say!("Connected to Windows", "Collegato a Windows"));
+                }
+                self.send_css();
+                reply(&stream, if done.is_ok() { "200 OK" } else { "500 Internal Server Error" }, "text/plain", done.err().unwrap_or_default().as_bytes())
+            }
+            ("POST", act) if own && act.starts_with("/window/do/") => {
+                let ok = window::act(&act["/window/do/".len()..]);
+                reply(&stream, if ok { "200 OK" } else { "400 Bad Request" }, "text/plain", b"")
+            }
+            ("POST", "/window/open") if own => {
+                let ok = window::open(&format!("http://localhost:{}/", self.options.port));
+                reply(&stream, if ok { "200 OK" } else { "500 Internal Server Error" }, "text/plain", if ok { String::new() } else { say!("I can't find WebView2, the part of Windows this window needs", "Non trovo WebView2, la parte di Windows che serve per questa finestra") }.as_bytes())
             }
             // Never a path from the page: only the file being edited.
             ("POST", "/reveal") if own => {
@@ -444,6 +495,13 @@ impl Hub {
             "autostart": startup::is_on(),
             "genie": genie::is_on(),
             "genieLong": genie::long(),
+            "genieGames": genie::skips_games(),
+            "genieSkipped": genie::skipped(),
+            "maximized": window::is_maximized(),
+            "zoom": zoom::is_on(),
+            "zoomLong": zoom::long(),
+            "window": programs::has_own_window(),
+            "extras": extras::chosen(),
             "accents": accents(),
             "update": self.about_updates(),
         });
@@ -467,13 +525,13 @@ fn accents() -> Value {
 
 /// Keeps a copy of a picture beside the style, never replacing a different one.
 fn save_image(name: &str, bytes: &[u8]) -> Result<String, String> {
-    let (stem, kind) = name.rsplit_once('.').ok_or("Il file non ha un'estensione")?;
+    let (stem, kind) = name.rsplit_once('.').ok_or_else(|| say!("The file has no extension", "Il file non ha un'estensione"))?;
     if !["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico", "svg"].contains(&kind.to_ascii_lowercase().as_str()) {
-        return Err(format!("“.{kind}” non è un'immagine che Windows sa mostrare qui"));
+        return Err(say!("“.{kind}” is not a picture Windows can show here", "“.{kind}” non è un'immagine che Windows sa mostrare qui"));
     }
     // Only plain names: nothing that could lead to another folder.
     if stem.is_empty() || !stem.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
-        return Err("Nome del file non valido".into());
+        return Err(say!("Invalid file name", "Nome del file non valido"));
     }
     let folder = startup::home()?.join("images");
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -494,7 +552,13 @@ fn asset(stream: &TcpStream, kind: &str, name: &str, built_in: &str) -> std::io:
     let live = cfg!(debug_assertions)
         .then(|| std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui").join(name.trim_start_matches('/'))).ok())
         .flatten();
-    reply(stream, "200 OK", kind, live.as_deref().unwrap_or(built_in.as_bytes()))
+    let bytes = live.as_deref().unwrap_or(built_in.as_bytes());
+    if kind == "text/html" {
+        // The page reads from here which language to speak, before it writes anything.
+        let page = String::from_utf8_lossy(bytes).replacen("lang=\"en\"", &format!("lang=\"{}\"", lang::code()), 1);
+        return reply(stream, "200 OK", kind, page.as_bytes());
+    }
+    reply(stream, "200 OK", kind, bytes)
 }
 
 fn reply(stream: &TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::Result<()> {

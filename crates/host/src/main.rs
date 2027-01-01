@@ -2,18 +2,25 @@
 #![windows_subsystem = "windows"] // No console window; output still reaches a terminal.
 
 mod accent;
+mod away;
 #[allow(non_snake_case, non_camel_case_types, non_upper_case_globals, dead_code, clippy::all)]
 mod bindings;
+mod extras;
 mod genie;
+mod glass;
 mod link;
 mod pictures;
+mod programs;
 mod server;
 mod startup;
 mod tap;
 mod themes;
 mod tray;
 mod update;
+mod window;
+mod zoom;
 
+use chisel_core::{lang, say};
 use std::path::PathBuf;
 use crate::link::Link;
 use crate::tap::Target;
@@ -21,22 +28,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows_core::{HSTRING, PCWSTR, w};
 
-const HELP: &str = "\
-Chisel: stili dal vivo per la barra delle applicazioni di Windows 11
-
-  chisel                         apre l'editor nel browser
-  chisel run [file.css]          applica lo stile, senza editor
-  chisel stop                    chiude Chisel e ripristina la barra
-  chisel autostart on|off        avvio insieme a Windows
-
-  chisel dev [file.css] [--port N] [--no-open] [--stay]
-
-Senza un file usa .chisel\\style.css nella tua cartella utente.";
-
 /// Where the editor answers, unless told otherwise.
 const PORT: u16 = 7411;
 
-const STARTER: &str = include_str!("../../../ui/starter.css");
+/// What a new style begins with, in English and in Italian.
+const STARTER: [&str; 2] = [include_str!("../../../ui/starter.css"), include_str!("../../../ui/starter.it.css")];
 
 fn main() {
     unsafe {
@@ -44,6 +40,7 @@ fn main() {
         // Per monitor, version 2. Without it Windows stretches the menu of the icon, and blurs it.
         _ = bindings::SetProcessDpiAwarenessContext(-4isize as _);
     }
+    lang::set(update::recall("language").as_str().unwrap_or(""));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or_default();
     let result = match args.first().map(String::as_str) {
@@ -59,7 +56,27 @@ fn main() {
         Some("autostart") => autostart(rest),
         Some("update") => update::command(rest.first().map(String::as_str)),
         _ => {
-            println!("{HELP}");
+            println!("{}", say!("\
+Chisel: live styles for the Windows 11 taskbar
+
+  chisel                         opens the editor
+  chisel run [file.css]          applies the style, without the editor
+  chisel stop                    closes Chisel and restores the taskbar
+  chisel autostart on|off        starts with Windows
+
+  chisel dev [file.css] [--port N] [--no-open] [--stay]
+
+Without a file it uses .chisel\\style.css in your user folder.", "\
+Chisel: stili dal vivo per la barra delle applicazioni di Windows 11
+
+  chisel                         apre l'editor
+  chisel run [file.css]          applica lo stile, senza editor
+  chisel stop                    chiude Chisel e ripristina la barra
+  chisel autostart on|off        avvio insieme a Windows
+
+  chisel dev [file.css] [--port N] [--no-open] [--stay]
+
+Senza un file usa .chisel\\style.css nella tua cartella utente."));
             Ok(())
         }
     };
@@ -81,7 +98,7 @@ fn autostart(args: &[String]) -> Result<(), String> {
         Some("off") => startup::set(false)?,
         _ => {}
     }
-    println!("Avvio con Windows: {}", if startup::is_on() { "attivo" } else { "disattivato" });
+    println!("{}", if startup::is_on() { say!("Start with Windows: on", "Avvio con Windows: attivo") } else { say!("Start with Windows: off", "Avvio con Windows: disattivato") });
     Ok(())
 }
 
@@ -94,7 +111,7 @@ fn style_file(arg: Option<&String>) -> Result<PathBuf, String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&path, STARTER).map_err(|e| format!("Non riesco a creare {}: {e}", path.display()))?;
+        std::fs::write(&path, STARTER[usize::from(lang::is_italian())]).map_err(|e| say!("I can't create {}: {e}", "Non riesco a creare {}: {e}"; path.display()))?;
     }
     Ok(path)
 }
@@ -105,7 +122,7 @@ fn dev(args: &[String]) -> Result<(), String> {
     let mut args = args.iter();
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--port" => options.port = args.next().and_then(|p| p.parse().ok()).ok_or("--port vuole un numero")?,
+            "--port" => options.port = args.next().and_then(|p| p.parse().ok()).ok_or_else(|| say!("--port takes a number", "--port vuole un numero"))?,
             "--no-open" => options.open = false,
             "--stay" => options.stay = true,
             _ => file = Some(a),
@@ -136,16 +153,17 @@ fn run(args: &[String]) -> Result<(), String> {
         let (bar, others) = (bar.clone(), others.clone());
         move || {
             if let Some(css) = css() {
-                bar.send_css(&css);
-                others.iter().for_each(|o| _ = o.send_css(&css));
+                let plain = tray::is_paused();
+                bar.send_css(&css, plain);
+                others.iter().for_each(|o| _ = o.send_css(&css, plain));
             }
         }
     };
     for other in others {
         let apply = apply.clone();
         std::thread::spawn(move || {
-            let what = if other.is(Target::Start) { "Il menu Start si è chiuso" } else { "La ricerca si è chiusa" };
-            hold(&other, apply, &format!("{what} due volte di fila, quindi ho sospeso il tuo stile."));
+            let what = if other.is(Target::Start) { say!("The Start menu closed", "Il menu Start si è chiuso") } else { say!("The search closed", "La ricerca si è chiusa") };
+            hold(&other, apply, &say!("{what} twice in a row, so I paused your style.", "{what} due volte di fila, quindi ho sospeso il tuo stile."));
         });
     }
     let style = file.clone();
@@ -157,10 +175,10 @@ fn run(args: &[String]) -> Result<(), String> {
     genie::start(move |message| taskbar.send(message));
     let resume = apply.clone();
     tray::start(move |c| match c {
-        tray::Command::Pause => resume(),
+        tray::Command::Pause | tray::Command::Bin => resume(),
         // A style without the accent color has nothing to change.
         tray::Command::Accent => {
-            if std::fs::read_to_string(&style).is_ok_and(|css| accent::is_used(&css)) {
+            if std::fs::read_to_string(&style).is_ok_and(|css| accent::is_used(&css)) || extras::has_bin() {
                 resume();
             }
         }
@@ -173,7 +191,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
     });
 
-    let e = hold(&bar, apply, "La barra si è riavviata due volte di fila, quindi ho sospeso il tuo stile.");
+    let e = hold(&bar, apply, &say!("The taskbar restarted twice in a row, so I paused your style.", "La barra si è riavviata due volte di fila, quindi ho sospeso il tuo stile."));
     tray::remove();
     Err(e)
 }
@@ -202,7 +220,7 @@ fn hold(link: &Link, apply: impl Fn(), why_paused: &str) -> String {
             since = Instant::now();
             apply();
         };
-        match link.hold(ready, |line| _ = genie::hear(line)) {
+        match link.hold(ready, |line| _ = extras::hear(line)) {
             Ok(()) => {
                 // If it keeps closing just after getting the style, the style may be why.
                 short = if since.elapsed() < Duration::from_secs(60) { short + 1 } else { 0 };

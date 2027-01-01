@@ -1,5 +1,6 @@
 //! Getting the tap into Explorer and talking to it.
 
+use chisel_core::say;
 use crate::bindings::*;
 use chisel_core::pipe::Pipe;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -21,11 +22,11 @@ pub enum Target {
 }
 
 impl Target {
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Taskbar => "la barra",
-            Self::Start => "il menu Start",
-            Self::Search => "la ricerca",
+            Self::Taskbar => say!("the taskbar", "la barra"),
+            Self::Start => say!("the Start menu", "il menu Start"),
+            Self::Search => say!("the search", "la ricerca"),
         }
     }
 
@@ -111,9 +112,9 @@ fn let_containers_read(dll: &Path) {
 /// original can still be replaced by a new build.
 fn stage() -> Result<(PathBuf, String), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().ok_or("Chisel non trova la sua cartella")?;
+    let dir = exe.parent().ok_or_else(|| say!("Chisel can't find its own folder", "Chisel non trova la sua cartella"))?;
     let source = dir.join("chisel_tap.dll");
-    let bytes = std::fs::read(&source).map_err(|e| format!("Non riesco a leggere {}: {e}", source.display()))?;
+    let bytes = std::fs::read(&source).map_err(|e| say!("I can't read {}: {e}", "Non riesco a leggere {}: {e}"; source.display()))?;
     let mut hash = DefaultHasher::new();
     bytes.hash(&mut hash);
     let id = format!("{:016x}", hash.finish());
@@ -146,7 +147,7 @@ impl From<String> for ConnectError {
 
 /// Connects to the tap, loading it into the target first if it isn't there yet.
 pub fn connect(target: Target) -> Result<Pipe, ConnectError> {
-    let pid = target.process().ok_or_else(|| format!("Non trovo {}", target.name()))?;
+    let pid = target.process().ok_or_else(|| say!("I can't find {}", "Non trovo {}"; target.name()))?;
     let (dll, id) = stage()?;
     let name = format!("chisel-tap-{pid}-{id}");
     // A program in a container opens its pipes in a place of its own, which it calls LOCAL.
@@ -157,7 +158,7 @@ pub fn connect(target: Target) -> Result<Pipe, ConnectError> {
     match Pipe::connect(&name) {
         Ok(p) => return Ok(p),
         Err(e) if e.raw_os_error() == Some(231) => {
-            return Err(ConnectError { message: format!("Un altro Chisel usa già {}", target.name()), busy: true });
+            return Err(ConnectError { message: say!("Another Chisel is already using {}", "Un altro Chisel usa già {}"; target.name()), busy: true });
         }
         Err(_) => {}
     }
@@ -181,7 +182,7 @@ pub fn connect(target: Target) -> Result<Pipe, ConnectError> {
         match Pipe::connect(&name) {
             Ok(p) => return Ok(p),
             Err(e) if start.elapsed() > Duration::from_secs(10) => {
-                return Err(format!("Chisel è stato caricato ma non risponde: {e}").into());
+                return Err(say!("Chisel was loaded but doesn't answer: {e}", "Chisel è stato caricato ma non risponde: {e}").into());
             }
             Err(_) => std::thread::sleep(Duration::from_millis(30)),
         }
@@ -199,9 +200,9 @@ pub fn inject(pid: u32, dll: &str, name: &str) -> Result<(), String> {
         _ = CoInitializeEx(std::ptr::null_mut(), 0);
         let xaml = LoadLibraryExW(w!("Windows.UI.Xaml.dll"), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if xaml.is_null() {
-            return Err("Windows.UI.Xaml.dll non si carica".into());
+            return Err(say!("Windows.UI.Xaml.dll doesn't load", "Windows.UI.Xaml.dll non si carica"));
         }
-        let f = GetProcAddress(xaml, s!("InitializeXamlDiagnosticsEx")).ok_or("Questa versione di Windows non ha la diagnostica XAML")?;
+        let f = GetProcAddress(xaml, s!("InitializeXamlDiagnosticsEx")).ok_or_else(|| say!("This version of Windows has no XAML diagnostics", "Questa versione di Windows non ha la diagnostica XAML"))?;
         let initialize: Initialize = std::mem::transmute(f);
         let (dll, name) = (HSTRING::from(dll), HSTRING::from(name));
         let mut last = NOT_FOUND;
@@ -220,6 +221,6 @@ pub fn inject(pid: u32, dll: &str, name: &str) -> Result<(), String> {
                 break;
             }
         }
-        last.ok().map_err(|e| format!("Windows ha rifiutato il collegamento: {e}"))
+        last.ok().map_err(|e| say!("Windows refused the connection: {e}", "Windows ha rifiutato il collegamento: {e}"))
     }
 }
